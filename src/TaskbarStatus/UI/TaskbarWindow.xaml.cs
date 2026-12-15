@@ -125,6 +125,8 @@ public sealed partial class TaskbarWindow : Window
         PlayPauseButton.Content = playing ? "" : ""; // pause / play
     }
 
+    private static string FormatTemp(float? temp) => temp is float t ? $"{t:0}°C" : "—";   // null = no sensor
+
     private void ShowMedia(MediaReadings m)
     {
         SetMedia(m.Title, m.Artist, m.IsPlaying);
