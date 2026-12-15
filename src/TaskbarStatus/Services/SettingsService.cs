@@ -1,4 +1,3 @@
-<<<<<<< HEAD
 using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text.Json;
@@ -7,9 +6,10 @@ using Microsoft.Win32;
 
 namespace TaskbarStatus.Services;
 
-// ───────── Enums (serialized by name, matching Assets/UserConfig.json) ─────────
-=======
-namespace TaskbarStatus.Services;
+public enum RightModule { RamVram, Smtc, LavaLamp, ImageGif }
+public enum MotionSource { CpuUsage, GpuUsage }
+public enum TemperatureSource { CpuTemperature, GpuTemperature }
+public enum ImageFitMode { Fit, Fill }
 
 /// <summary>
 /// Values can't be changed after creation.
@@ -36,113 +36,11 @@ public record UserSettings
 }
 
 public record CpuGpu<T>(T Cpu, T Gpu);
-public record ColorSettings(string? Text, string Graph, string Warning);  
+public record ColorSettings(string? Text, string Graph, string Warning);
 public record ImageGifSettings(string? FilePath, ImageFitMode FitMode);
 public record Palette(string Cold, string Hot);
 public record LavaLampSettings(MotionSource MotionSource, TemperatureSource TemperatureSource, Palette Palette,
                                bool UseRamForBlobSize, double Intensity, int Fps);
-
->>>>>>> 5a326abe9f8e0f7f30ee684c6d30434770aadb38
-public enum RightModule { RamVram, Smtc, LavaLamp, ImageGif }
-public enum MotionSource { CpuUsage, GpuUsage }
-public enum TemperatureSource { CpuTemperature, GpuTemperature }
-public enum ImageFitMode { Fit, Fill }
-<<<<<<< HEAD
-
-// ───────── Model (property names == JSON keys) ─────────
-public sealed class Pair<T>
-{
-    public T Cpu { get; set; } = default!;
-    public T Gpu { get; set; } = default!;
-    public Pair() { }
-    public Pair(T cpu, T gpu) { Cpu = cpu; Gpu = gpu; }
-}
-
-public sealed class ColorSettings
-{
-    public string? Text { get; set; }              // null = theme default
-    public string Graph { get; set; } = "#0078D4";
-    public string Warning { get; set; } = "#DC2626";
-}
-
-public sealed class PaletteSettings
-{
-    public string Cold { get; set; } = "#2563EB";
-    public string Hot { get; set; } = "#F97316";
-}
-
-public sealed class LavaLampSettings
-{
-    public MotionSource MotionSource { get; set; } = MotionSource.CpuUsage;
-    public TemperatureSource TemperatureSource { get; set; } = TemperatureSource.CpuTemperature;
-    public PaletteSettings Palette { get; set; } = new();
-    public bool UseRamForBlobSize { get; set; } = true;
-    public double Intensity { get; set; } = 1.0;
-    public int Fps { get; set; } = 30;
-}
-
-public sealed class ImageGifSettings
-{
-    public string? FilePath { get; set; }
-    public ImageFitMode FitMode { get; set; } = ImageFitMode.Fit;
-}
-
-public sealed class UserSettings
-{
-    public RightModule RightFrameModule { get; set; } = RightModule.RamVram;
-    public Pair<bool> ShowUsage { get; set; } = new(true, true);
-    public Pair<bool> ShowTemp { get; set; } = new(true, true);
-    public bool ShowMiniGraphs { get; set; } = true;
-    public ColorSettings Colors { get; set; } = new();
-    public Pair<int> WarningTempC { get; set; } = new(90, 90);
-    public int RefreshMs { get; set; } = 1000;
-    public bool StartWithWindows { get; set; }
-    public LavaLampSettings LavaLamp { get; set; } = new();
-    public ImageGifSettings ImageGif { get; set; } = new();
-
-    public UserSettings Clone()
-    {
-        var copy = JsonSerializer.Deserialize<UserSettings>(
-            JsonSerializer.Serialize(this, SettingsService.JsonOptions), SettingsService.JsonOptions) ?? new();
-        copy.Normalize();
-        return copy;
-    }
-
-    /// <summary>
-    /// Makes the object safe to use after deserialization: JSON "null"/missing sub-objects become defaults,
-    /// out-of-range numbers are clamped, undefined enum values reset. Idempotent.
-    /// </summary>
-    public void Normalize()
-    {
-        if (!Enum.IsDefined(RightFrameModule)) RightFrameModule = RightModule.RamVram;
-
-        ShowUsage ??= new(true, true);
-        ShowTemp ??= new(true, true);
-        WarningTempC ??= new(90, 90);
-        WarningTempC.Cpu = Math.Clamp(WarningTempC.Cpu, 30, 120);
-        WarningTempC.Gpu = Math.Clamp(WarningTempC.Gpu, 30, 120);
-
-        Colors ??= new();
-        if (string.IsNullOrWhiteSpace(Colors.Graph)) Colors.Graph = "#0078D4";
-        if (string.IsNullOrWhiteSpace(Colors.Warning)) Colors.Warning = "#DC2626";
-        if (string.IsNullOrWhiteSpace(Colors.Text)) Colors.Text = null;
-
-        RefreshMs = Math.Clamp(RefreshMs, 250, 60_000);
-
-        LavaLamp ??= new();
-        LavaLamp.Palette ??= new();
-        if (string.IsNullOrWhiteSpace(LavaLamp.Palette.Cold)) LavaLamp.Palette.Cold = "#2563EB";
-        if (string.IsNullOrWhiteSpace(LavaLamp.Palette.Hot)) LavaLamp.Palette.Hot = "#F97316";
-        if (!Enum.IsDefined(LavaLamp.MotionSource)) LavaLamp.MotionSource = MotionSource.CpuUsage;
-        if (!Enum.IsDefined(LavaLamp.TemperatureSource)) LavaLamp.TemperatureSource = TemperatureSource.CpuTemperature;
-        LavaLamp.Intensity = double.IsFinite(LavaLamp.Intensity) ? Math.Clamp(LavaLamp.Intensity, 0.0, 2.0) : 1.0;
-        LavaLamp.Fps = Math.Clamp(LavaLamp.Fps, 5, 60);
-
-        ImageGif ??= new();
-        if (string.IsNullOrWhiteSpace(ImageGif.FilePath)) ImageGif.FilePath = null;
-        if (!Enum.IsDefined(ImageGif.FitMode)) ImageGif.FitMode = ImageFitMode.Fit;
-    }
-}
 
 // ───────── Service ─────────
 /// <summary>Loads/saves %LocalAppData%\TaskbarStatus\settings.json. Falls back to the bundled Assets\UserConfig.json.</summary>
@@ -156,7 +54,7 @@ public sealed class SettingsService
     public static string SettingsPath => Path.Combine(DataDir, "settings.json");
     public static string MediaDir => Path.Combine(DataDir, "Media");
 
-    internal static readonly JsonSerializerOptions JsonOptions = new()
+    private static readonly JsonSerializerOptions JsonOptions = new()
     {
         WriteIndented = true,
         ReadCommentHandling = JsonCommentHandling.Skip,
@@ -164,6 +62,10 @@ public sealed class SettingsService
         Converters = { new JsonStringEnumConverter() }
     };
 
+    /// <summary>
+    /// The settings in effect. UserSettings is immutable, so this is a safe snapshot to hold on to:
+    /// Save() never changes it, it replaces it. To edit: <c>service.Current with { RefreshMs = 2000 }</c>.
+    /// </summary>
     public UserSettings Current { get; private set; } = new();
 
     /// <summary>Raised after Save. May fire on the WinForms thread; marshal to the WinUI DispatcherQueue yourself.</summary>
@@ -179,8 +81,7 @@ public sealed class SettingsService
                 if (!File.Exists(path)) continue;
                 var loaded = JsonSerializer.Deserialize<UserSettings>(File.ReadAllText(path), JsonOptions);
                 if (loaded is null) continue;
-                loaded.Normalize();
-                Current = loaded;
+                Current = Normalize(loaded);
                 return;
             }
             catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
@@ -191,9 +92,55 @@ public sealed class SettingsService
         Current = new UserSettings();
     }
 
-    public void Save(UserSettings s)
+    /// <summary>
+    /// Returns a safe copy of <paramref name="input"/>: JSON "null"/missing sub-objects become defaults,
+    /// out-of-range numbers are clamped, undefined enum values and blank colors are reset. Idempotent.
+    /// </summary>
+    internal static UserSettings Normalize(UserSettings? input)
     {
-        s.Normalize();
+        var d = new UserSettings();            // defaults
+        var s = input ?? d;
+
+        var usage = s.ShowUsage ?? d.ShowUsage;
+        var temp = s.ShowTemp ?? d.ShowTemp;
+        var warn = s.WarningTempC ?? d.WarningTempC;
+        var colors = s.Colors ?? d.Colors;
+        var lava = s.LavaLamp ?? d.LavaLamp;
+        var palette = lava.Palette ?? d.LavaLamp.Palette;
+        var image = s.ImageGif ?? d.ImageGif;
+
+        return s with
+        {
+            RightFrameModule = Enum.IsDefined(s.RightFrameModule) ? s.RightFrameModule : d.RightFrameModule,
+            ShowUsage = usage,
+            ShowTemp = temp,
+            WarningTempC = new CpuGpu<int>(Math.Clamp(warn.Cpu, 30, 120), Math.Clamp(warn.Gpu, 30, 120)),
+            RefreshMs = Math.Clamp(s.RefreshMs, 250, 60_000),
+            Colors = new ColorSettings(
+                Text: string.IsNullOrWhiteSpace(colors.Text) ? null : colors.Text,
+                Graph: OrDefault(colors.Graph, d.Colors.Graph),
+                Warning: OrDefault(colors.Warning, d.Colors.Warning)),
+            LavaLamp = new LavaLampSettings(
+                MotionSource: Enum.IsDefined(lava.MotionSource) ? lava.MotionSource : d.LavaLamp.MotionSource,
+                TemperatureSource: Enum.IsDefined(lava.TemperatureSource) ? lava.TemperatureSource : d.LavaLamp.TemperatureSource,
+                Palette: new Palette(
+                    Cold: OrDefault(palette.Cold, d.LavaLamp.Palette.Cold),
+                    Hot: OrDefault(palette.Hot, d.LavaLamp.Palette.Hot)),
+                UseRamForBlobSize: lava.UseRamForBlobSize,
+                Intensity: double.IsFinite(lava.Intensity) ? Math.Clamp(lava.Intensity, 0.0, 2.0) : d.LavaLamp.Intensity,
+                Fps: Math.Clamp(lava.Fps, 5, 60)),
+            ImageGif = new ImageGifSettings(
+                FilePath: string.IsNullOrWhiteSpace(image.FilePath) ? null : image.FilePath,
+                FitMode: Enum.IsDefined(image.FitMode) ? image.FitMode : d.ImageGif.FitMode)
+        };
+    }
+
+    private static string OrDefault(string? value, string fallback) =>
+        string.IsNullOrWhiteSpace(value) ? fallback : value;
+
+    public void Save(UserSettings settings)
+    {
+        var s = Normalize(settings);
 
         // Write to a temp file, then move over the target, so a crash mid-write cannot leave a truncated settings.json.
         Directory.CreateDirectory(DataDir);
@@ -201,8 +148,8 @@ public sealed class SettingsService
         File.WriteAllText(tmp, JsonSerializer.Serialize(s, JsonOptions));
         File.Move(tmp, SettingsPath, overwrite: true);
 
-        Current = s.Clone();
-        ApplyStartup(Current.StartWithWindows);
+        Current = s;
+        ApplyStartup(s.StartWithWindows);
         RaiseChanged(Current);
     }
 
@@ -259,5 +206,3 @@ public sealed class SettingsService
         }
     }
 }
-=======
->>>>>>> 5a326abe9f8e0f7f30ee684c6d30434770aadb38

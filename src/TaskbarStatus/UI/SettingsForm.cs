@@ -542,32 +542,26 @@ public sealed class SettingsForm : Form
     private UserSettings ReadFromUi() => new()
     {
         RightFrameModule = Selected<RightModule>(_cboModule),
-        ShowUsage = new Pair<bool>(_chkCpuUsage.Checked, _chkGpuUsage.Checked),
-        ShowTemp = new Pair<bool>(_chkCpuTemp.Checked, _chkGpuTemp.Checked),
+        ShowUsage = new CpuGpu<bool>(_chkCpuUsage.Checked, _chkGpuUsage.Checked),
+        ShowTemp = new CpuGpu<bool>(_chkCpuTemp.Checked, _chkGpuTemp.Checked),
         ShowMiniGraphs = _chkGraphs.Checked,
-        Colors = new ColorSettings
-        {
-            Text = _btnText.Hex,
-            Graph = _btnGraph.Hex ?? "#0078D4",
-            Warning = _btnWarning.Hex ?? "#DC2626"
-        },
-        WarningTempC = new Pair<int>((int)_numWarnCpu.Value, (int)_numWarnGpu.Value),
+        Colors = new ColorSettings(
+            Text: _btnText.Hex,
+            Graph: _btnGraph.Hex ?? "#0078D4",
+            Warning: _btnWarning.Hex ?? "#DC2626"),
+        WarningTempC = new CpuGpu<int>((int)_numWarnCpu.Value, (int)_numWarnGpu.Value),
         RefreshMs = (int)_numRefresh.Value,
         StartWithWindows = _chkStartup.Checked,
-        LavaLamp = new LavaLampSettings
-        {
-            MotionSource = Selected<MotionSource>(_cboMotion),
-            TemperatureSource = Selected<TemperatureSource>(_cboTempSrc),
-            Palette = new PaletteSettings { Cold = _btnCold.Hex ?? "#2563EB", Hot = _btnHot.Hex ?? "#F97316" },
-            UseRamForBlobSize = _chkRamSize.Checked,
-            Intensity = _trkIntensity.Value / 100.0,
-            Fps = (int)_numFps.Value
-        },
-        ImageGif = new ImageGifSettings
-        {
-            FilePath = _imagePath,
-            FitMode = Selected<ImageFitMode>(_cboFit)
-        }
+        LavaLamp = new LavaLampSettings(
+            MotionSource: Selected<MotionSource>(_cboMotion),
+            TemperatureSource: Selected<TemperatureSource>(_cboTempSrc),
+            Palette: new Palette(Cold: _btnCold.Hex ?? "#2563EB", Hot: _btnHot.Hex ?? "#F97316"),
+            UseRamForBlobSize: _chkRamSize.Checked,
+            Intensity: _trkIntensity.Value / 100.0,
+            Fps: (int)_numFps.Value),
+        ImageGif = new ImageGifSettings(
+            FilePath: _imagePath,
+            FitMode: Selected<ImageFitMode>(_cboFit))
     };
 
     private void UpdateEnabledState()
@@ -580,7 +574,7 @@ public sealed class SettingsForm : Form
     // ───────── Save ─────────
     private void OnSave(object? sender, EventArgs e)
     {
-        var s = ReadFromUi();
+        var s = ReadFromUi();   // immutable: changes below replace parts of it with "with"
 
         if (!string.IsNullOrEmpty(s.ImageGif.FilePath))
         {
@@ -590,7 +584,7 @@ public sealed class SettingsForm : Form
                                 MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
-            try { s.ImageGif.FilePath = _service.ImportImage(s.ImageGif.FilePath); }
+            try { s = s with { ImageGif = s.ImageGif with { FilePath = _service.ImportImage(s.ImageGif.FilePath) } }; }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
                 MessageBox.Show(this, $"Could not copy the image:\n{ex.Message}", "WinTaskStat",
