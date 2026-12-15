@@ -32,9 +32,11 @@ public sealed partial class TaskbarWindow : Microsoft.UI.Xaml.Window
 
     private void ShowReadings(HardwareReadings r)
     {
-        TopText.Text = $"CPU {r.CpuLoad:0}% {r.CpuTemp:0}°C  RAM {r.RamUsedGb:0.0}/{r.RamTotalGb:0.0}GB";
-        BottomText.Text = $"GPU {r.GpuLoad:0}%  VRAM {r.VramUsedMb / 1024:0.0}/{r.VramTotalMb / 1024:0.0}GB";
+        TopText.Text = $"CPU {r.CpuLoad:0}% {FormatTemp(r.CpuTemp)}  RAM {r.RamUsedGb:0.0}/{r.RamTotalGb:0.0}GB";
+        BottomText.Text = $"GPU {r.GpuLoad:0}% {FormatTemp(r.GpuTemp)}  VRAM {r.VramUsedMb / 1024:0.0}/{r.VramTotalMb / 1024:0.0}GB";
     }
+
+    private static string FormatTemp(float? temp) => temp is float t ? $"{t:0}°C" : "—";   // null = no sensor
 
     private void ShowMedia(MediaReadings m)
     {
