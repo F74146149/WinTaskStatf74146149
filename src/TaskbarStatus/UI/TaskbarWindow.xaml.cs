@@ -18,9 +18,6 @@ public enum ThemeStyle { Win11, Win10 }
 /// <summary>How the mini graph in each hardware row is drawn.</summary>
 public enum GraphStyle { AreaLine, Line, Bars }
 
-/// <summary>Which module the right frame shows.</summary>
-public enum RightModule { Memory, Media, Lava, Image }
-
 /// <summary>Responsive state decided by the host from the available taskbar width.</summary>
 public enum LayoutState { Full, Compact, Hidden }
 
@@ -35,9 +32,11 @@ public sealed partial class TaskbarWindow : Window
 
     private readonly Queue<double> _cpuHistory = new();
     private readonly Queue<double> _gpuHistory = new();
-    private ThemeStyle _theme = ThemeStyle.Win11;
-    private GraphStyle _graph = GraphStyle.AreaLine;
-    private LavaPalette _palette = LavaPalette.IceToFire;
+    private UserSettings _settings = new();
+    // UserSettings has no field for these yet
+    private readonly ThemeStyle _theme = ThemeStyle.Win11;
+    private readonly GraphStyle _graph = GraphStyle.AreaLine;
+    private readonly LavaPalette _palette = LavaPalette.IceToFire;
     private LavaLampRenderer? _lava;
     private LavaFrameInput _lavaInput;
 
@@ -76,6 +75,7 @@ public sealed partial class TaskbarWindow : Window
 
         Closed += (_, _) => { _uiTimer.Stop(); _lava?.Dispose(); _lava = null; };
         RootGrid.ActualThemeChanged += (_, _) => Refresh();
+        ShowModule(_settings.RightFrameModule);
         Refresh();
     }
 
@@ -152,13 +152,17 @@ public sealed partial class TaskbarWindow : Window
 
     // ---------------------------------------------------------------- appearance
 
-    public void ApplyTheme(ThemeStyle theme, GraphStyle graph, LavaPalette palette = LavaPalette.IceToFire)
+    /// <summary>Apply a settings snapshot. Must be called on the UI thread.</summary>
+    public void ApplySettings(UserSettings s)
     {
-        _theme = theme;
-        _graph = graph;
-        _palette = palette;
-        Refresh();
+        var old = _settings;
+        _settings = s;
+        if (s.RightFrameModule != old.RightFrameModule) ShowModule(s.RightFrameModule);
+        ApplyTheme(s);
     }
+
+    /// <summary>Theme and graph style: repaint everything that depends on them.</summary>
+    private void ApplyTheme(UserSettings s) => Refresh();
 
     /// <summary>Feed the lava lamp (1 Hz is enough; the renderer eases between samples).</summary>
     public void SetLava(LavaFrameInput input)
@@ -169,15 +173,15 @@ public sealed partial class TaskbarWindow : Window
 
     private static LavaStyle LavaStyleFor(ThemeStyle t) => t == ThemeStyle.Win11 ? LavaStyle.Soft : LavaStyle.Hard;
 
-    public void ShowModule(RightModule module)
+    private void ShowModule(RightModule module)
     {
-        MemoryView.Visibility = module == RightModule.Memory ? Visibility.Visible : Visibility.Collapsed;
-        MediaView.Visibility = module == RightModule.Media ? Visibility.Visible : Visibility.Collapsed;
-        LavaHost.Visibility = module == RightModule.Lava ? Visibility.Visible : Visibility.Collapsed;
-        CustomImage.Visibility = module == RightModule.Image ? Visibility.Visible : Visibility.Collapsed;
+        MemoryView.Visibility = module == RightModule.RamVram ? Visibility.Visible : Visibility.Collapsed;
+        MediaView.Visibility = module == RightModule.Smtc ? Visibility.Visible : Visibility.Collapsed;
+        LavaHost.Visibility = module == RightModule.LavaLamp ? Visibility.Visible : Visibility.Collapsed;
+        CustomImage.Visibility = module == RightModule.ImageGif ? Visibility.Visible : Visibility.Collapsed;
 
         // The renderer exists only while the lava module is selected; it never animates while hidden.
-        if (module == RightModule.Lava)
+        if (module == RightModule.LavaLamp)
         {
             _lava ??= new LavaLampRenderer(LavaHost) { Backdrop = ((SolidColorBrush)Res("FrameFillSolid")).Color, CornerRadius = _theme == ThemeStyle.Win11 ? 5 : 0 };
             _lava.Paused = false;
