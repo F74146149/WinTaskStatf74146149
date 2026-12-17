@@ -3,6 +3,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Shapes;
 using Microsoft.UI.Dispatching;
+using Microsoft.UI.Xaml.Media.Imaging;
 using Microsoft.UI.Xaml.Media;
 using TaskbarStatus.Services;
 using Windows.Foundation;
@@ -39,6 +40,7 @@ public sealed partial class TaskbarWindow : Window
     private readonly LavaPalette _palette = LavaPalette.IceToFire;
     private LavaLampRenderer? _lava;
     private LavaFrameInput _lavaInput;
+    private byte[]? _coverBytes;
 
     private readonly HardwareMonitorService _hms;
     private readonly MediaSessionService _mss;
@@ -130,9 +132,28 @@ public sealed partial class TaskbarWindow : Window
     private void ShowMedia(MediaReadings m)
     {
         SetMedia(m.Title, m.Artist, m.IsPlaying);
+        _ = SetCoverAsync(m.Cover);
         PrevButton.IsEnabled = m.CanPrevious;
         PlayPauseButton.IsEnabled = m.CanPlayPause;
         NextButton.IsEnabled = m.CanNext;
+    }
+
+    /// <summary>Null or undecodable art leaves CoverArt empty, which shows the placeholder underneath.</summary>
+    private async Task SetCoverAsync(byte[]? bytes)
+    {
+        if (ReferenceEquals(bytes, _coverBytes)) return;
+        _coverBytes = bytes;
+        CoverArt.Background = null;
+        if (bytes is null) return;
+        try
+        {
+            var image = new BitmapImage { DecodePixelType = DecodePixelType.Logical, DecodePixelHeight = 36 };
+            using var stream = new MemoryStream(bytes);
+            await image.SetSourceAsync(stream.AsRandomAccessStream());
+            if (ReferenceEquals(bytes, _coverBytes)) // the track may have changed while decoding
+                CoverArt.Background = new ImageBrush { ImageSource = image, Stretch = Stretch.UniformToFill };
+        }
+        catch { } // unsupported format: keep the placeholder
     }
 
     private static async Task SendToPlayer(Func<Task> command)
@@ -225,6 +246,7 @@ public sealed partial class TaskbarWindow : Window
             frame.BorderBrush = Res("FrameBorder");
             frame.Background = Res(win11 ? "FrameFill" : "FrameFillSolid");
         }
+        CoverPlate.CornerRadius = CoverTint.CornerRadius = CoverArt.CornerRadius = new CornerRadius(win11 ? 4 : 0);
         if (_lava != null)
         {
             _lava.Backdrop = ((SolidColorBrush)Res("FrameFillSolid")).Color;
