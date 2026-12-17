@@ -3,6 +3,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Shapes;
 using Microsoft.UI.Dispatching;
+using Microsoft.UI.Xaml.Media.Animation;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Microsoft.UI.Xaml.Media;
 using TaskbarStatus.Services;
@@ -41,6 +42,7 @@ public sealed partial class TaskbarWindow : Window
     private LavaLampRenderer? _lava;
     private LavaFrameInput _lavaInput;
     private byte[]? _coverBytes;
+    private Storyboard? _titleScroll;
 
     private readonly HardwareMonitorService _hms;
     private readonly MediaSessionService _mss;
@@ -63,6 +65,8 @@ public sealed partial class TaskbarWindow : Window
         PlayPauseButton.Click += async (_, _) => { MediaPlayPauseClicked?.Invoke(this, EventArgs.Empty); await SendToPlayer(_mss.PlayPauseAsync); };
         NextButton.Click += async (_, _) => { MediaNextClicked?.Invoke(this, EventArgs.Empty); await SendToPlayer(_mss.NextAsync); };
 
+        TitleClip.SizeChanged += (_, _) => UpdateTitleScroll();
+        MediaTitle.SizeChanged += (_, _) => UpdateTitleScroll();
         CpuGraph.SizeChanged += (_, _) => RedrawGraphs();
         GpuGraph.SizeChanged += (_, _) => RedrawGraphs();
         // UI loop: every 1 s, copy hms.Latest onto the screen (cheap, never touches sensors).
@@ -136,6 +140,33 @@ public sealed partial class TaskbarWindow : Window
         PrevButton.IsEnabled = m.CanPrevious;
         PlayPauseButton.IsEnabled = m.CanPlayPause;
         NextButton.IsEnabled = m.CanNext;
+    }
+
+    /// <summary>Scroll the title only when it does not fit: pause, slide to the end, pause, start over.</summary>
+    private void UpdateTitleScroll()
+    {
+        _titleScroll?.Stop();
+        _titleScroll = null;
+        TitleClip.Clip = new RectangleGeometry { Rect = new Rect(0, 0, TitleClip.ActualWidth, TitleClip.ActualHeight) };
+
+        double overflow = MediaTitle.ActualWidth - TitleClip.ActualWidth;
+        if (TitleClip.ActualWidth <= 0 || overflow <= 1) return;
+
+        const double pause = 2, speed = 30; // seconds, pixels per second
+        double end = pause + overflow / speed;
+        var frames = new DoubleAnimationUsingKeyFrames { RepeatBehavior = RepeatBehavior.Forever };
+        void Key(double seconds, double x) => frames.KeyFrames.Add(
+            new LinearDoubleKeyFrame { KeyTime = KeyTime.FromTimeSpan(TimeSpan.FromSeconds(seconds)), Value = x });
+        Key(0, 0);
+        Key(pause, 0);
+        Key(end, -overflow);
+        Key(end + pause, -overflow);
+        Storyboard.SetTarget(frames, TitleShift);
+        Storyboard.SetTargetProperty(frames, "X");
+
+        _titleScroll = new Storyboard();
+        _titleScroll.Children.Add(frames);
+        _titleScroll.Begin();
     }
 
     /// <summary>Null or undecodable art leaves CoverArt empty, which shows the placeholder underneath.</summary>

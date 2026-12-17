@@ -158,8 +158,16 @@
                         <Border x:Name="CoverArt" CornerRadius="4"/>
                     </Grid>
                     <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
-                        <TextBlock x:Name="MediaTitle" Text="Nothing playing" Style="{StaticResource Label}"
-                                   TextTrimming="CharacterEllipsis" MaxLines="1"/>
+                        <!-- Canvas lets the title measure at full width; TitleClip is clipped in code and it scrolls -->
+                        <Grid x:Name="TitleClip" Height="20">
+                            <Canvas>
+                                <TextBlock x:Name="MediaTitle" Text="Nothing playing" Style="{StaticResource Label}" MaxLines="1">
+                                    <TextBlock.RenderTransform>
+                                        <TranslateTransform x:Name="TitleShift"/>
+                                    </TextBlock.RenderTransform>
+                                </TextBlock>
+                            </Canvas>
+                        </Grid>
                         <TextBlock x:Name="MediaArtist" Text="" FontSize="12"
                                    Foreground="{ThemeResource TextDim}" TextTrimming="CharacterEllipsis" MaxLines="1"/>
                     </StackPanel>
