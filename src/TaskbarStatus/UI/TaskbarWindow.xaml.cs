@@ -41,6 +41,7 @@ public sealed partial class TaskbarWindow : Window
     private readonly LavaPalette _palette = LavaPalette.IceToFire;
     private LavaLampRenderer? _lava;
     private LavaFrameInput _lavaInput;
+    private readonly AudioLevelService _audio = new();
     private byte[]? _coverBytes;
     private Storyboard? _titleScroll;
 
@@ -79,7 +80,7 @@ public sealed partial class TaskbarWindow : Window
         };
         _uiTimer.Start();
 
-        Closed += (_, _) => { _uiTimer.Stop(); _lava?.Dispose(); _lava = null; };
+        Closed += (_, _) => { _uiTimer.Stop(); _lava?.Dispose(); _lava = null; _audio.Dispose(); };
         RootGrid.ActualThemeChanged += (_, _) => Refresh();
         ShowModule(_settings.RightFrameModule);
         Refresh();
@@ -137,6 +138,7 @@ public sealed partial class TaskbarWindow : Window
     {
         SetMedia(m.Title, m.Artist, m.IsPlaying);
         _ = SetCoverAsync(m.Cover);
+        _audio.SetActive(_lava != null && m.IsPlaying); // listen only while a lamp is showing music
         PrevButton.IsEnabled = m.CanPrevious;
         PlayPauseButton.IsEnabled = m.CanPlayPause;
         NextButton.IsEnabled = m.CanNext;
@@ -229,13 +231,15 @@ public sealed partial class TaskbarWindow : Window
     {
         MemoryView.Visibility = module == RightModule.RamVram ? Visibility.Visible : Visibility.Collapsed;
         MediaView.Visibility = module == RightModule.Smtc ? Visibility.Visible : Visibility.Collapsed;
-        LavaHost.Visibility = module == RightModule.LavaLamp ? Visibility.Visible : Visibility.Collapsed;
+        bool lamp = module is RightModule.LavaLamp or RightModule.Smtc;
+        LavaHost.Visibility = lamp ? Visibility.Visible : Visibility.Collapsed;
+        LavaHost.Opacity = module == RightModule.Smtc ? 0.45 : 1; // keep the title readable
         CustomImage.Visibility = module == RightModule.ImageGif ? Visibility.Visible : Visibility.Collapsed;
 
-        // The renderer exists only while the lava module is selected; it never animates while hidden.
-        if (module == RightModule.LavaLamp)
+        // The renderer exists only while a module shows the lamp; it never animates while hidden.
+        if (lamp)
         {
-            _lava ??= new LavaLampRenderer(LavaHost) { Backdrop = ((SolidColorBrush)Res("FrameFillSolid")).Color, CornerRadius = _theme == ThemeStyle.Win11 ? 5 : 0 };
+            _lava ??= new LavaLampRenderer(LavaHost) { Backdrop = ((SolidColorBrush)Res("FrameFillSolid")).Color, CornerRadius = _theme == ThemeStyle.Win11 ? 5 : 0, Audio = () => _audio.Active ? _audio.Read() : null };
             _lava.Paused = false;
             _lava.Apply(_lavaInput, LavaStyleFor(_theme), _palette);
         }
@@ -243,6 +247,7 @@ public sealed partial class TaskbarWindow : Window
         {
             _lava.Dispose();
             _lava = null;
+            _audio.SetActive(false);
         }
     }
 

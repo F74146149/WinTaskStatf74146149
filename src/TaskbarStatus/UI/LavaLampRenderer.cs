@@ -3,6 +3,7 @@ using Microsoft.Graphics.Canvas.Effects;
 using Microsoft.Graphics.Canvas.UI.Xaml;
 using Microsoft.UI;
 using Microsoft.UI.Xaml.Controls;
+using TaskbarStatus.Services;
 using Windows.Foundation;
 using Windows.UI;
 using Color = Windows.UI.Color;
@@ -31,7 +32,7 @@ public readonly record struct LavaFrameInput(
 /// </summary>
 public sealed class LavaLampRenderer : IDisposable
 {
-    private const int BlobCount = 6;
+    private const int BlobCount = 11;
 
     private readonly Panel _host;
     private CanvasAnimatedControl? _canvas;
@@ -72,6 +73,9 @@ public sealed class LavaLampRenderer : IDisposable
     /// <summary>Inner corner radius of the frame; blobs and glow are clipped to it so nothing leaks out.</summary>
     public float CornerRadius { get; set; }
 
+    /// <summary>While set and returning a level, the music drives the motion; hardware still drives color.</summary>
+    public Func<AudioLevel?>? Audio { get; set; }
+
     public void Apply(LavaFrameInput input, LavaStyle style, LavaPalette palette)
     {
         _target = input;
@@ -102,8 +106,13 @@ public sealed class LavaLampRenderer : IDisposable
         double cpu = Math.Clamp((_target.CpuUsage ?? 20) / 100, 0, 1);
         double ram = Math.Clamp((_target.RamUsage ?? 50) / 100, 0, 1);
         double ease = 1 - Math.Exp(-dt * 2.0);
-        _speed += (0.35 + 1.65 * cpu - _speed) * ease;
-        _turb += (0.5 + 1.0 * cpu - _turb) * ease;
+        var music = Audio?.Invoke();
+        double volume = music?.Volume ?? 0, beat = music?.Beat ?? 0;
+        double speed = music is null ? 0.35 + 1.65 * cpu : 0.25 + 2.0 * volume + 2.5 * beat;
+        double turb = music is null ? 0.5 + 1.0 * cpu : 0.4 + 1.1 * volume;
+        double motionEase = music is null ? ease : 1 - Math.Exp(-dt * 10.0); // music needs a quick response
+        _speed += (speed - _speed) * motionEase;
+        _turb += (turb - _turb) * motionEase;
         _size += (0.8 + 0.5 * ram - _size) * ease;
         _time += dt * _speed;
 
@@ -123,7 +132,7 @@ public sealed class LavaLampRenderer : IDisposable
             s.Clear(Colors.Transparent);
             for (int i = 0; i < BlobCount; i++)
             {
-                double r = (5.5 + ((i * 5) % 4) * 0.8) * 1.7 * _size * (h / 42.0);
+                double r = (5.5 + ((i * 5) % 4) * 0.8) * 1.3 * _size * (h / 42.0) * (1 + 0.35 * beat * (i % 2 == 0 ? 1 : 0.6));
                 double x = w * (i + 0.5) / BlobCount + 14 * _turb * Math.Sin(_time * 0.9 + i * 1.7);
                 double y = h * 0.5 + h * 0.34 * Math.Sin(_time * 0.7 + i * 2.3) * Math.Min(1.0, 0.6 + _turb * 0.4);
                 s.FillCircle((float)x, (float)y, (float)r, Shade(_colorT, i));

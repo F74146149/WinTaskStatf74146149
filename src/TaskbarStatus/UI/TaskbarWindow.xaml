@@ -111,6 +111,9 @@
         <Border x:Name="RightFrame" Grid.Column="1" Margin="1.5,2,3,2" Padding="6,0,6,0"
                 BorderThickness="1" CornerRadius="6">
             <Grid>
+                <!-- Lava lamp: its own module, and the background of SMTC (so it comes first = drawn underneath) -->
+                <Grid x:Name="LavaHost" Visibility="Collapsed" Margin="-8,0,-8,0"/>
+
                 <!-- RAM + VRAM (default) -->
                 <Grid x:Name="MemoryView" RowDefinitions="*,*" VerticalAlignment="Stretch">
                     <Grid Grid.Row="0" ColumnSpacing="6">
@@ -177,9 +180,6 @@
                         <Button x:Name="NextButton" Content="&#xE893;" Style="{StaticResource MediaButton}"/>
                     </StackPanel>
                 </Grid>
-
-                <!-- Lava lamp: LavaLampRenderer attaches its CanvasAnimatedControl here -->
-                <Grid x:Name="LavaHost" Visibility="Collapsed" Margin="-8,0,-8,0"/>
 
                 <!-- Custom image / GIF -->
                 <Image x:Name="CustomImage" Visibility="Collapsed" Stretch="UniformToFill"/>
