@@ -12,18 +12,16 @@ using Size = Windows.Foundation.Size;
 
 namespace TaskbarStatus.UI;
 
-/// <summary>Temperature -> color mapping chosen by the user.</summary>
-public enum LavaPalette { IceToFire, Rainbow }
-
 /// <summary>Soft = Win11 look (blurred edge + outer glow). Hard = Win10 look (crisp, solid).</summary>
 public enum LavaStyle { Soft, Hard }
 
 /// <summary>One sample of the readings that drive the lamp. Null means the sensor is unavailable.</summary>
 public readonly record struct LavaFrameInput(
     double? CpuUsage,   // 0..100  -> speed / turbulence
-    double? CpuTempC,   //         -> color (with GpuTempC)
+    double? CpuTempC,
     double? GpuTempC,
-    double? RamUsage);  // 0..100  -> blob size
+    double? RamUsage,   // 0..100  -> blob size
+    double? GpuUsage);  // any of these (or the volume) can drive the color
 
 /// <summary>
 /// Metaball lava lamp drawn with Win2D on a CanvasAnimatedControl (~30 FPS).
@@ -41,10 +39,14 @@ public sealed class LavaLampRenderer : IDisposable
 
     private LavaFrameInput _target;
     private LavaStyle _style = LavaStyle.Soft;
-    private LavaPalette _palette = LavaPalette.IceToFire;
+
+    // one color change per blob, as positions on the color bar
+    private readonly (double From, double To, double Start, double Seconds)[] _changes = new (double, double, double, double)[BlobCount];
+    private readonly Random _random = new();
+    private double _clock;
 
     // Smoothed values so 1 Hz sensor updates never make the lamp jump.
-    private double _speed = 0.5, _turb = 0.5, _size = 1, _colorT = double.NaN;
+    private double _speed = 0.5, _turb = 0.5, _size = 1;
     private double _time;
 
     public LavaLampRenderer(Panel host)
@@ -76,11 +78,13 @@ public sealed class LavaLampRenderer : IDisposable
     /// <summary>While set and returning a level, the music drives the motion; hardware still drives color.</summary>
     public Func<AudioLevel?>? Audio { get; set; }
 
-    public void Apply(LavaFrameInput input, LavaStyle style, LavaPalette palette)
+    public LavaColorBar ColorBar { get; set; } = LavaColorBar.Default;
+    public LavaColorVariation Variation { get; set; } = new();
+
+    public void Apply(LavaFrameInput input, LavaStyle style)
     {
         _target = input;
         _style = style;
-        _palette = palette;
     }
 
     public void Dispose()
@@ -116,8 +120,10 @@ public sealed class LavaLampRenderer : IDisposable
         _size += (0.8 + 0.5 * ram - _size) * ease;
         _time += dt * _speed;
 
-        double colorTarget = TempToT(_target.CpuTempC, _target.GpuTempC);
-        _colorT = double.IsNaN(_colorT) ? colorTarget : _colorT + (colorTarget - _colorT) * ease;
+        _clock += dt;
+        var bar = ColorBar;
+        var variation = Variation;
+        double? reading = Reading(bar.Source, music);
 
         if (_blobs == null || _blobsSize.Width != w || _blobsSize.Height != h)
         {
@@ -135,7 +141,7 @@ public sealed class LavaLampRenderer : IDisposable
                 double r = (5.5 + ((i * 5) % 4) * 0.8) * 1.3 * _size * (h / 42.0) * (1 + 0.35 * beat * (i % 2 == 0 ? 1 : 0.6));
                 double x = w * (i + 0.5) / BlobCount + 14 * _turb * Math.Sin(_time * 0.9 + i * 1.7);
                 double y = h * 0.5 + h * 0.34 * Math.Sin(_time * 0.7 + i * 2.3) * Math.Min(1.0, 0.6 + _turb * 0.4);
-                s.FillCircle((float)x, (float)y, (float)r, Shade(_colorT, i));
+                s.FillCircle((float)x, (float)y, (float)r, Shade(bar, variation, reading, i));
             }
         }
 
@@ -165,31 +171,33 @@ public sealed class LavaLampRenderer : IDisposable
 
     // ------------------------------------------------------------------ color
 
-    /// <summary>0 = cool, 1 = hot. Uses the hotter available sensor; null when none (neutral).</summary>
-    private static double TempToT(double? cpuC, double? gpuC)
+    /// <summary>Null when the sensor is unavailable.</summary>
+    private double? Reading(ColorSource source, AudioLevel? music) => source switch
     {
-        double? t = cpuC is null ? gpuC : gpuC is null ? cpuC : Math.Max(cpuC.Value, gpuC.Value);
-        return t is null ? double.NaN : Math.Clamp((t.Value - 35) / (90 - 35), 0, 1);
-    }
+        ColorSource.CpuTemp => _target.CpuTempC,
+        ColorSource.GpuTemp => _target.GpuTempC,
+        ColorSource.CpuUsage => _target.CpuUsage,
+        ColorSource.GpuUsage => _target.GpuUsage,
+        ColorSource.RamUsage => _target.RamUsage,
+        ColorSource.Volume => (music?.Volume ?? 0) * 100, // nothing playing counts as silent
+        _ => _target.CpuTempC is double c ? Math.Max(c, _target.GpuTempC ?? c) : _target.GpuTempC,
+    };
 
-    private Color Shade(double t, int blobIndex)
+    private Color Shade(LavaColorBar bar, LavaColorVariation variation, double? reading, int blobIndex)
     {
-        if (double.IsNaN(t)) return Color.FromArgb(255, 0x8F, 0xA3, 0xB8); // neutral: sensor unavailable
-        double tt = Math.Clamp(t + (blobIndex % 3 - 1) * 0.04, 0, 1);       // slight per-blob variation
-        return _palette == LavaPalette.Rainbow ? FromHsv(210 - 205 * tt, 0.75, 1.0) : Lerp(0x7F, 0xD4, 0xFF, 0xFF, 0x5A, 0x2A, tt);
-    }
+        if (reading is null) return Color.FromArgb(255, 0x8F, 0xA3, 0xB8); // neutral: sensor unavailable
+        double target = bar.PositionOf(reading.Value);
 
-    private static Color Lerp(int r0, int g0, int b0, int r1, int g1, int b1, double t) =>
-        Color.FromArgb(255, (byte)(r0 + (r1 - r0) * t), (byte)(g0 + (g1 - g0) * t), (byte)(b0 + (b1 - b0) * t));
+        ref var change = ref _changes[blobIndex];
+        double progress = change.Seconds > 0 ? Math.Min(1, (_clock - change.Start) / change.Seconds) : 1;
+        double current = change.Seconds > 0 ? change.From + (change.To - change.From) * progress : target;
+        double moved = Math.Abs(target - change.To);
+        // a new change starts when the last one finished, or at once after a big jump
+        if (change.Seconds <= 0 || (moved > 0.02 && (progress >= 1 || moved > 0.25)))
+            change = (current, target, _clock, variation.DrawSeconds(_random));
 
-    private static Color FromHsv(double hDeg, double s, double v)
-    {
-        double c = v * s, hp = (hDeg % 360 + 360) % 360 / 60, x = c * (1 - Math.Abs(hp % 2 - 1)), m = v - c;
-        (double r, double g, double b) = (int)hp switch
-        {
-            0 => (c, x, 0.0), 1 => (x, c, 0.0), 2 => (0.0, c, x),
-            3 => (0.0, x, c), 4 => (x, 0.0, c), _ => (c, 0.0, x),
-        };
-        return Color.FromArgb(255, (byte)((r + m) * 255), (byte)((g + m) * 255), (byte)((b + m) * 255));
+        double size = ((blobIndex * 5) % 4) / 3.0; // matches the radius: 0 smallest .. 1 largest
+        double position = current * (1 - variation.SizeSpread) + size * variation.SizeSpread + (blobIndex % 3 - 1) * 0.04;
+        return bar.At(Math.Clamp(position, 0, 1));
     }
 }

@@ -38,7 +38,7 @@ public sealed partial class TaskbarWindow : Window
     // UserSettings has no field for these yet
     private readonly ThemeStyle _theme = ThemeStyle.Win11;
     private readonly GraphStyle _graph = GraphStyle.AreaLine;
-    private readonly LavaPalette _palette = LavaPalette.IceToFire;
+    private LavaColorBar _colorBar = LavaColorBar.Default;
     private LavaLampRenderer? _lava;
     private LavaFrameInput _lavaInput;
     private readonly AudioLevelService _audio = new();
@@ -101,7 +101,7 @@ public sealed partial class TaskbarWindow : Window
             double? vramTotalGb = r.VramTotalMb / 1024.0;
             UpdateMemory(used, total, vramUsedGb, vramTotalGb);
         }
-        SetLava(new LavaFrameInput(r.CpuLoad, r.CpuTemp, r.GpuTemp, ramUsage));
+        SetLava(new LavaFrameInput(r.CpuLoad, r.CpuTemp, r.GpuTemp, ramUsage, r.GpuLoad));
     }
 
     /// <summary>usage in 0..100, tempC null when the sensor is unavailable.</summary>
@@ -215,6 +215,13 @@ public sealed partial class TaskbarWindow : Window
         ApplyTheme(s);
     }
 
+    /// <summary>Lava lamp colors; UserSettings has no field for them yet.</summary>
+    public void ApplyColorBar(LavaColorBar bar)
+    {
+        _colorBar = bar;
+        if (_lava != null) _lava.ColorBar = bar;
+    }
+
     /// <summary>Theme and graph style: repaint everything that depends on them.</summary>
     private void ApplyTheme(UserSettings s) => Refresh();
 
@@ -222,7 +229,7 @@ public sealed partial class TaskbarWindow : Window
     public void SetLava(LavaFrameInput input)
     {
         _lavaInput = input;
-        _lava?.Apply(input, LavaStyleFor(_theme), _palette);
+        _lava?.Apply(input, LavaStyleFor(_theme));
     }
 
     private static LavaStyle LavaStyleFor(ThemeStyle t) => t == ThemeStyle.Win11 ? LavaStyle.Soft : LavaStyle.Hard;
@@ -239,9 +246,9 @@ public sealed partial class TaskbarWindow : Window
         // The renderer exists only while a module shows the lamp; it never animates while hidden.
         if (lamp)
         {
-            _lava ??= new LavaLampRenderer(LavaHost) { Backdrop = ((SolidColorBrush)Res("FrameFillSolid")).Color, CornerRadius = _theme == ThemeStyle.Win11 ? 5 : 0, Audio = () => _audio.Active ? _audio.Read() : null };
+            _lava ??= new LavaLampRenderer(LavaHost) { Backdrop = ((SolidColorBrush)Res("FrameFillSolid")).Color, CornerRadius = _theme == ThemeStyle.Win11 ? 5 : 0, ColorBar = _colorBar, Audio = () => _audio.Active ? _audio.Read() : null };
             _lava.Paused = false;
-            _lava.Apply(_lavaInput, LavaStyleFor(_theme), _palette);
+            _lava.Apply(_lavaInput, LavaStyleFor(_theme));
         }
         else if (_lava != null)
         {
@@ -287,7 +294,7 @@ public sealed partial class TaskbarWindow : Window
         {
             _lava.Backdrop = ((SolidColorBrush)Res("FrameFillSolid")).Color;
             _lava.CornerRadius = _theme == ThemeStyle.Win11 ? 5 : 0; // frame radius 6 minus 1px border
-            _lava.Apply(_lavaInput, LavaStyleFor(_theme), _palette);
+            _lava.Apply(_lavaInput, LavaStyleFor(_theme));
         }
         RamBar.Foreground = Res("BarRam");
         VramBar.Foreground = Res("BarVram");
