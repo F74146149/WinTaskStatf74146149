@@ -381,7 +381,8 @@ public sealed partial class TaskbarWindow : Window
             double bw = slot * 0.7;
             for (int i = 0; i < recent.Length; i++)
             {
-                double bh = Math.Max(bw, h - Y(recent[i])); // min height keeps the round cap
+                // The round cap (bar width) is the starting height; the reading adds the rest up to the full height.
+                double bh = bw + Math.Clamp(recent[i], 0, 100) / 100 * (h - bw);
                 var bar = new Rectangle { Width = bw, Height = bh, RadiusX = bw / 2, RadiusY = bw / 2, Fill = color };
                 Canvas.SetLeft(bar, w - (recent.Length - i) * slot + (slot - bw) / 2);
                 Canvas.SetTop(bar, h - bh);
