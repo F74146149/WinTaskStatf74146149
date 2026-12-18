@@ -10,8 +10,8 @@ internal static class TaskbarHost
     {
         var host = new TaskbarContentHost(window, root, new TaskbarContentHostOptions
         {
-            PreferredWidth = 460,
-            PreferredHeight = 60
+            PreferredWidth = 440,
+            PreferredHeight = 50
         });
 
         window.Closed += (_, _) => host.Dispose();
