@@ -26,5 +26,6 @@
 
   <ItemGroup>
     <None Update="Assets\WTS.ico" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="Assets\UserConfig.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

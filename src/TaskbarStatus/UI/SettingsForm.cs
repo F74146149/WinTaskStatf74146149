@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Runtime.InteropServices;
 using TaskbarStatus.Services;
+using TaskbarStatus.Models;
 
 namespace TaskbarStatus.UI;
 
@@ -46,10 +47,10 @@ public sealed class SettingsForm : Form
 
     private ComboBox _cboModule = null!;
     private CheckBox _chkCpuUsage = null!, _chkGpuUsage = null!, _chkCpuTemp = null!, _chkGpuTemp = null!, _chkGraphs = null!;
-    private ColorButton _btnText = null!, _btnGraph = null!, _btnWarning = null!;
+    private ColorButton _btnText = null!, _btnGraphCpu = null!, _btnGraphGpu = null!, _btnWarning = null!;
     private NumericUpDown _numWarnCpu = null!, _numWarnGpu = null!, _numRefresh = null!;
     private CheckBox _chkStartup = null!;
-    private ComboBox _cboMotion = null!, _cboTempSrc = null!;
+    private ComboBox _cboMotion = null!, _cboColorSrc = null!;
     private ColorButton _btnCold = null!, _btnHot = null!;
     private CheckBox _chkRamSize = null!;
     private TrackBar _trkIntensity = null!;
@@ -178,10 +179,14 @@ public sealed class SettingsForm : Form
         Row("Show temp:", Flow(_chkCpuTemp, _chkGpuTemp, _chkGraphs));
 
         _btnText = new ColorButton(_glass, allowNull: true);
-        _btnGraph = new ColorButton(_glass);
         _btnWarning = new ColorButton(_glass);
         var clearText = SmallButton("Default", (_, _) => _btnText.Value = null);
-        Row("Colors:", Flow(Caption("Text"), _btnText, clearText, Caption("Graph"), _btnGraph, Caption("Warning"), _btnWarning));
+        Row("Colors:", Flow(Caption("Text"), _btnText, clearText, Caption("Warning"), _btnWarning));
+
+        _btnGraphCpu = new ColorButton(_glass, allowNull: true);
+        _btnGraphGpu = new ColorButton(_glass, allowNull: true);
+        var clearGraph = SmallButton("Default", (_, _) => { _btnGraphCpu.Value = null; _btnGraphGpu.Value = null; });
+        Row("Graph colors:", Flow(Caption("CPU"), _btnGraphCpu, Caption("GPU"), _btnGraphGpu, clearGraph));
 
         _numWarnCpu = Num(30, 120, 1, 70); _numWarnGpu = Num(30, 120, 1, 70);
         Row("Warning (°C):", Flow(Caption("CPU"), _numWarnCpu, Caption("GPU"), _numWarnGpu));
@@ -193,8 +198,13 @@ public sealed class SettingsForm : Form
         // — Lava lamp —
         Section("Lava lamp");
         _cboMotion = Combo(("CPU usage", MotionSource.CpuUsage), ("GPU usage", MotionSource.GpuUsage));
-        _cboTempSrc = Combo(("CPU temperature", TemperatureSource.CpuTemperature),
-                            ("GPU temperature", TemperatureSource.GpuTemperature));
+        _cboColorSrc = Combo(("Max temperature", LavaColorSource.MaxTemp),
+                             ("CPU temperature", LavaColorSource.CpuTemp),
+                             ("GPU temperature", LavaColorSource.GpuTemp),
+                             ("CPU usage", LavaColorSource.CpuUsage),
+                             ("GPU usage", LavaColorSource.GpuUsage),
+                             ("RAM usage", LavaColorSource.RamUsage),
+                             ("Volume", LavaColorSource.Volume));
         _btnCold = new ColorButton(_glass);
         _btnHot = new ColorButton(_glass);
         _chkRamSize = Check("RAM usage controls blob size");
@@ -208,7 +218,7 @@ public sealed class SettingsForm : Form
         _numFps = Num(5, 60, 5, 70);
 
         _lavaControls.Add(Row("Motion source:", _cboMotion));
-        _lavaControls.Add(Row("Temperature:", _cboTempSrc));
+        _lavaControls.Add(Row("Color source:", _cboColorSrc));
         _lavaControls.Add(Row("Palette:", Flow(Caption("Cold"), _btnCold, Caption("Hot"), _btnHot)));
         _lavaControls.Add(Row("RAM mapping:", _chkRamSize));
         _lavaControls.Add(Row("Intensity:", Flow(_trkIntensity, _lblIntensity)));
@@ -516,7 +526,8 @@ public sealed class SettingsForm : Form
         _chkGraphs.Checked = s.ShowMiniGraphs;
 
         _btnText.SetHex(s.Colors.Text);
-        _btnGraph.SetHex(s.Colors.Graph);
+        _btnGraphCpu.SetHex(s.Colors.GraphCpu);
+        _btnGraphGpu.SetHex(s.Colors.GraphGpu);
         _btnWarning.SetHex(s.Colors.Warning);
 
         _numWarnCpu.Value = Math.Clamp(s.WarningTempC.Cpu, (int)_numWarnCpu.Minimum, (int)_numWarnCpu.Maximum);
@@ -525,9 +536,9 @@ public sealed class SettingsForm : Form
         _chkStartup.Checked = s.StartWithWindows;
 
         Select(_cboMotion, s.LavaLamp.MotionSource);
-        Select(_cboTempSrc, s.LavaLamp.TemperatureSource);
-        _btnCold.SetHex(s.LavaLamp.Palette.Cold);
-        _btnHot.SetHex(s.LavaLamp.Palette.Hot);
+        Select(_cboColorSrc, s.LavaColorSource);
+        _btnCold.SetHex(s.LavaColorStops[0].Color);
+        _btnHot.SetHex(s.LavaColorStops[^1].Color);
         _chkRamSize.Checked = s.LavaLamp.UseRamForBlobSize;
         _trkIntensity.Value = Math.Clamp((int)Math.Round(s.LavaLamp.Intensity * 100), 0, 200);
         _lblIntensity.Text = (_trkIntensity.Value / 100.0).ToString("0.00");
@@ -539,7 +550,8 @@ public sealed class SettingsForm : Form
         UpdateEnabledState();
     }
 
-    private UserSettings ReadFromUi() => new()
+    // Starts from the current settings so fields this form doesn't show (theme, media, middle color stops...) are kept.
+    private UserSettings ReadFromUi() => _service.Current with
     {
         RightFrameModule = Selected<RightModule>(_cboModule),
         ShowUsage = new CpuGpu<bool>(_chkCpuUsage.Checked, _chkGpuUsage.Checked),
@@ -547,22 +559,34 @@ public sealed class SettingsForm : Form
         ShowMiniGraphs = _chkGraphs.Checked,
         Colors = new ColorSettings(
             Text: _btnText.Hex,
-            Graph: _btnGraph.Hex ?? "#0078D4",
+            GraphCpu: _btnGraphCpu.Hex,
+            GraphGpu: _btnGraphGpu.Hex,
             Warning: _btnWarning.Hex ?? "#DC2626"),
         WarningTempC = new CpuGpu<int>((int)_numWarnCpu.Value, (int)_numWarnGpu.Value),
         RefreshMs = (int)_numRefresh.Value,
         StartWithWindows = _chkStartup.Checked,
         LavaLamp = new LavaLampSettings(
             MotionSource: Selected<MotionSource>(_cboMotion),
-            TemperatureSource: Selected<TemperatureSource>(_cboTempSrc),
-            Palette: new Palette(Cold: _btnCold.Hex ?? "#2563EB", Hot: _btnHot.Hex ?? "#F97316"),
             UseRamForBlobSize: _chkRamSize.Checked,
             Intensity: _trkIntensity.Value / 100.0,
             Fps: (int)_numFps.Value),
+        LavaColorSource = Selected<LavaColorSource>(_cboColorSrc),
+        LavaColorStops = WithEndColors(_service.Current.LavaColorStops,
+                                       _btnCold.Hex ?? "#7FD4FF", _btnHot.Hex ?? "#FF5A2A"),
         ImageGif = new ImageGifSettings(
             FilePath: _imagePath,
             FitMode: Selected<ImageFitMode>(_cboFit))
     };
+
+    /// <summary>Cold/Hot buttons edit the first and last gradient stop; any stops in between are kept.</summary>
+    private static IReadOnlyList<LavaColorStop> WithEndColors(IReadOnlyList<LavaColorStop> stops, string cold, string hot)
+    {
+        if (stops.Count < 2) return [new(0.0, cold), new(1.0, hot)];
+        var copy = stops.ToArray();
+        copy[0] = copy[0] with { Color = cold };
+        copy[^1] = copy[^1] with { Color = hot };
+        return copy;
+    }
 
     private void UpdateEnabledState()
     {

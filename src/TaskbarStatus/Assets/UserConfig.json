@@ -1,38 +1,43 @@
 {
     "RightFrameModule": "RamVram",
-    "ShowUsage": {
-        "Cpu": true,
-        "Gpu": true
-    },
-    "ShowTemp": {
-        "Cpu": true,
-        "Gpu": true
-    },
+    "ThemeStyle": "Win11",
+    "GraphStyle": "AreaLine",
+    "ShowUsage": { "Cpu": true, "Gpu": true },
+    "ShowTemp": { "Cpu": true, "Gpu": true },
+    "WarningTempC": { "Cpu": 90, "Gpu": 90 },
     "ShowMiniGraphs": true,
-    "Colors": {
-        "Text": null,
-        "Graph": "#0078D4",
-        "Warning": "#DC2626"
-    },
-    "WarningTempC": {
-        "Cpu": 90,
-        "Gpu": 90
-    },
     "RefreshMs": 1000,
     "StartWithWindows": false,
+    "Colors": {
+        "Text": null,
+        "GraphCpu": null,
+        "GraphGpu": null,
+        "Warning": "#DC2626"
+    },
+    "ImageGif": { "FilePath": null, "FitMode": "Fit" },
     "LavaLamp": {
         "MotionSource": "CpuUsage",
-        "TemperatureSource": "CpuTemperature",
-        "Palette": {
-            "Cold": "#2563EB",
-            "Hot": "#F97316"
-        },
         "UseRamForBlobSize": true,
         "Intensity": 1.0,
         "Fps": 30
     },
-    "ImageGif": {
-        "FilePath": null,
-        "FitMode": "Fit"
-    }
+    "LavaColorSource": "MaxTemp",
+    "LavaColorMin": 35,
+    "LavaColorMax": 90,
+    "LavaColorStops": [
+        { "pos": 0.0, "color": "#7FD4FF" },
+        { "pos": 1.0, "color": "#FF5A2A" }
+    ],
+    "LavaSizeSpread": 0.15,
+    "LavaChangeMeanSeconds": 0.5,
+    "LavaChangeAlpha": 1.25,
+    "LavaChangeBeta": 1.5,
+    "LavaBubbleScale": 1.0,
+    "LavaFollowMusic": true,
+    "MediaShowCover": true,
+    "MediaLampBackground": true,
+    "MediaLampOpacity": 0.45,
+    "MediaTitleScrollSpeed": 30,
+    "MediaTitleScrollPauseSeconds": 2,
+    "MediaShowButtons": true
 }
