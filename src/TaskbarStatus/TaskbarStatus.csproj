@@ -14,6 +14,7 @@
     <WindowsPackageType>None</WindowsPackageType>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
+    <ImportFrameworkWinFXTargets>true</ImportFrameworkWinFXTargets>
   </PropertyGroup>
 
   <ItemGroup>
@@ -26,5 +27,6 @@
 
   <ItemGroup>
     <None Update="Assets\WTS.ico" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="Assets\UserConfig.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>
