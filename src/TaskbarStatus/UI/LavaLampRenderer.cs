@@ -3,6 +3,7 @@ using Microsoft.Graphics.Canvas.Effects;
 using Microsoft.Graphics.Canvas.UI.Xaml;
 using Microsoft.UI;
 using Microsoft.UI.Xaml.Controls;
+using TaskbarStatus.Models;
 using TaskbarStatus.Services;
 using Windows.Foundation;
 using Windows.UI;
@@ -84,6 +85,9 @@ public sealed class LavaLampRenderer : IDisposable
     /// <summary>Multiplier on every blob's starting size (1 = default). RAM usage and the beat still grow and shrink them on top.</summary>
     public double BubbleScale { get; set; } = 1;
 
+    /// <summary>False: ignore the system audio and move with the hardware readings only.</summary>
+    public bool FollowMusic { get; set; } = true;
+
     public void Apply(LavaFrameInput input, LavaStyle style)
     {
         _target = input;
@@ -113,7 +117,7 @@ public sealed class LavaLampRenderer : IDisposable
         double cpu = Math.Clamp((_target.CpuUsage ?? 20) / 100, 0, 1);
         double ram = Math.Clamp((_target.RamUsage ?? 50) / 100, 0, 1);
         double ease = 1 - Math.Exp(-dt * 2.0);
-        var music = Audio?.Invoke();
+        var music = FollowMusic ? Audio?.Invoke() : null;
         double volume = music?.Volume ?? 0, beat = music?.Beat ?? 0;
         double speed = music is null ? 0.35 + 1.65 * cpu : 0.25 + 2.0 * volume + 2.5 * beat;
         double turb = music is null ? 0.5 + 1.0 * cpu : 0.4 + 1.1 * volume;

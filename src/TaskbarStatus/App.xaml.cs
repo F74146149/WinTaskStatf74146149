@@ -49,7 +49,11 @@ public partial class App : Microsoft.UI.Xaml.Application
         _TS.ApplyonExit(onExit);
 
         _TS.Start();
+        _SettingSer.Load();
         _window = new TaskbarWindow(_hms, _MSS);
+        _window.ApplySettings(_SettingSer.Current);
+        // Changed can fire on the WinForms thread; hop to the window's UI thread.
+        _SettingSer.Changed += s => _window?.DispatcherQueue.TryEnqueue(() => _window?.ApplySettings(s));
         _window.Closed += (_, _) => _hms.Dispose();
         await TaskbarHost.AttachAsync(_window, _window.TaskbarContent);
         _window.Activate();

@@ -6,6 +6,7 @@ using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml.Media.Animation;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Microsoft.UI.Xaml.Media;
+using TaskbarStatus.Models;
 using TaskbarStatus.Services;
 using Windows.Foundation;
 using Brush = Microsoft.UI.Xaml.Media.Brush;
@@ -13,13 +14,6 @@ using Point = Windows.Foundation.Point;
 using Rectangle = Microsoft.UI.Xaml.Shapes.Rectangle;
 
 namespace TaskbarStatus.UI;
-
-/// <summary>Appearance family. Both run on Windows 11 24H2+; light/dark follows the system.</summary>
-public enum ThemeStyle { Win11, Win10 }
-
-/// <summary>How the mini graph in each hardware row is drawn.</summary>
-public enum GraphStyle { AreaLine, Line, Bars }
-
 /// <summary>Responsive state decided by the host from the available taskbar width.</summary>
 public enum LayoutState { Full, Compact, Hidden }
 
@@ -35,9 +29,9 @@ public sealed partial class TaskbarWindow : Window
     private readonly Queue<double> _cpuHistory = new();
     private readonly Queue<double> _gpuHistory = new();
     private UserSettings _settings = new();
-    // UserSettings has no field for these yet
-    private readonly ThemeStyle _theme = ThemeStyle.Win11;
-    private readonly GraphStyle _graph = GraphStyle.AreaLine;
+    private ThemeStyle _theme => _settings.ThemeStyle;
+    private GraphStyle _graph => _settings.GraphStyle;
+    private LayoutState _layout = LayoutState.Full;
     private LavaColorBar _colorBar = LavaColorBar.Default;
     private LavaColorVariation _variation = new();
     private double _bubbleScale = 1;
@@ -156,7 +150,7 @@ public sealed partial class TaskbarWindow : Window
         double overflow = MediaTitle.ActualWidth - TitleClip.ActualWidth;
         if (TitleClip.ActualWidth <= 0 || overflow <= 1) return;
 
-        const double pause = 2, speed = 30; // seconds, pixels per second
+        double pause = _settings.MediaTitleScrollPauseSeconds, speed = Math.Max(1, _settings.MediaTitleScrollSpeed); // seconds, pixels per second
         double end = pause + overflow / speed;
         var frames = new DoubleAnimationUsingKeyFrames { RepeatBehavior = RepeatBehavior.Forever };
         void Key(double seconds, double x) => frames.KeyFrames.Add(
@@ -213,11 +207,60 @@ public sealed partial class TaskbarWindow : Window
     {
         var old = _settings;
         _settings = s;
-        if (s.RightFrameModule != old.RightFrameModule) ShowModule(s.RightFrameModule);
+
+        ApplyLavaColors(s);
+        ApplyLavaTuning(new LavaColorVariation(s.LavaSizeSpread, s.LavaChangeMeanSeconds, s.LavaChangeAlpha, s.LavaChangeBeta), s.LavaBubbleScale);
+        if (_lava != null) _lava.FollowMusic = s.LavaFollowMusic;
+
+        ShowModule(s.RightFrameModule);          // also re-applies lamp opacity and media options
+        ApplyMediaOptions(s);
+        ApplyLayout();
         ApplyTheme(s);
     }
 
-    /// <summary>Lava lamp colors; UserSettings has no field for them yet.</summary>
+    private void ApplyLavaColors(UserSettings s)
+    {
+        var stops = s.LavaColorStops
+            .Select(x => new ColorStop(x.Position, ParseColor(x.Color) ?? Microsoft.UI.Colors.White))
+            .OrderBy(x => x.Position).ToList();
+        if (stops.Count < 2) return;
+        ApplyColorBar(new LavaColorBar((ColorSource)(int)s.LavaColorSource, s.LavaColorMin, s.LavaColorMax, stops));
+    }
+
+    private static Windows.UI.Color? ParseColor(string? hex)
+    {
+        if (string.IsNullOrWhiteSpace(hex)) return null;
+        var t = hex.Trim().TrimStart('#');
+        if (t.Length == 6 && uint.TryParse(t, System.Globalization.NumberStyles.HexNumber, null, out var v))
+            return Windows.UI.Color.FromArgb(255, (byte)(v >> 16), (byte)(v >> 8), (byte)v);
+        return null;
+    }
+
+    private void ApplyMediaOptions(UserSettings s)
+    {
+        CoverPlate.Visibility = CoverTint.Visibility = CoverArt.Visibility = s.MediaShowCover ? Visibility.Visible : Visibility.Collapsed;
+        MediaButtons.Visibility = s.MediaShowButtons ? Visibility.Visible : Visibility.Collapsed;
+        UpdateTitleScroll();
+    }
+
+    /// <summary>Layout state (from the host) combined with the user's show/hide choices.</summary>
+    private void ApplyLayout()
+    {
+        bool full = _layout == LayoutState.Full;
+        bool cpuTemp = full && _settings.ShowTemp.Cpu, gpuTemp = full && _settings.ShowTemp.Gpu;
+        CpuTemp.Visibility = cpuTemp ? Visibility.Visible : Visibility.Collapsed;
+        GpuTemp.Visibility = gpuTemp ? Visibility.Visible : Visibility.Collapsed;
+        CpuTempColumn.Width = new GridLength(cpuTemp ? 37 : 0);
+        GpuTempColumn.Width = new GridLength(gpuTemp ? 37 : 0);
+        CpuGraph.Visibility = GpuGraph.Visibility = _settings.ShowMiniGraphs ? Visibility.Visible : Visibility.Collapsed;
+        RamText.Visibility = VramText.Visibility = full ? Visibility.Visible : Visibility.Collapsed;
+        RamTextColumn.Width = VramTextColumn.Width = full ? new GridLength(75) : new GridLength(0);
+        RightFrame.Visibility = _layout == LayoutState.Hidden ? Visibility.Collapsed : Visibility.Visible;
+        LeftFrame.Margin = _layout == LayoutState.Hidden ? new Thickness(3, 2, 3, 2) : new Thickness(3, 2, 1.5, 2);
+        RightColumn.Width = _layout == LayoutState.Hidden ? new GridLength(0) : new GridLength(1, GridUnitType.Star);
+    }
+
+    /// <summary>Lava lamp colors.</summary>
     public void ApplyColorBar(LavaColorBar bar)
     {
         _colorBar = bar;
@@ -228,7 +271,7 @@ public sealed partial class TaskbarWindow : Window
     public void ApplyLavaTuning(LavaColorVariation variation, double bubbleScale)
     {
         _variation = variation;
-        _bubbleScale = Math.Clamp(bubbleScale, 0.8, 2.2);
+        _bubbleScale = Math.Clamp(bubbleScale, 0.5, 2.2);
         if (_lava == null) return;
         _lava.Variation = _variation;
         _lava.BubbleScale = _bubbleScale;
@@ -252,13 +295,13 @@ public sealed partial class TaskbarWindow : Window
         MediaView.Visibility = module == RightModule.Smtc ? Visibility.Visible : Visibility.Collapsed;
         bool lamp = module is RightModule.LavaLamp or RightModule.Smtc;
         LavaHost.Visibility = lamp ? Visibility.Visible : Visibility.Collapsed;
-        LavaHost.Opacity = module == RightModule.Smtc ? 0.45 : 1; // keep the title readable
+        LavaHost.Opacity = module == RightModule.Smtc ? (_settings.MediaLampBackground ? _settings.MediaLampOpacity : 0) : 1; // keep the title readable
         CustomImage.Visibility = module == RightModule.ImageGif ? Visibility.Visible : Visibility.Collapsed;
 
         // The renderer exists only while a module shows the lamp; it never animates while hidden.
         if (lamp)
         {
-            _lava ??= new LavaLampRenderer(LavaHost) { Backdrop = ((SolidColorBrush)Res("FrameFillSolid")).Color, CornerRadius = _theme == ThemeStyle.Win11 ? 5 : 0, ColorBar = _colorBar, Variation = _variation, BubbleScale = _bubbleScale, Audio = () => _audio.Active ? _audio.Read() : null };
+            _lava ??= new LavaLampRenderer(LavaHost) { Backdrop = ((SolidColorBrush)Res("FrameFillSolid")).Color, CornerRadius = _theme == ThemeStyle.Win11 ? 5 : 0, ColorBar = _colorBar, Variation = _variation, BubbleScale = _bubbleScale, FollowMusic = _settings.LavaFollowMusic, Audio = () => _audio.Active ? _audio.Read() : null };
             _lava.Paused = false;
             _lava.Apply(_lavaInput, LavaStyleFor(_theme));
         }
@@ -273,15 +316,11 @@ public sealed partial class TaskbarWindow : Window
     /// <summary>Full: everything. Compact: drop temps and size text. Hidden: hardware frame only.</summary>
     public void SetLayoutState(LayoutState state)
     {
-        bool full = state == LayoutState.Full;
-        CpuTemp.Visibility = GpuTemp.Visibility = full ? Visibility.Visible : Visibility.Collapsed;
-        CpuTempColumn.Width = GpuTempColumn.Width = full ? new GridLength(37) : new GridLength(0);
-        RamText.Visibility = VramText.Visibility = full ? Visibility.Visible : Visibility.Collapsed;
-        RamTextColumn.Width = VramTextColumn.Width = full ? new GridLength(75) : new GridLength(0);
-        RightFrame.Visibility = state == LayoutState.Hidden ? Visibility.Collapsed : Visibility.Visible;
-        LeftFrame.Margin = state == LayoutState.Hidden ? new Thickness(3, 2, 3, 2) : new Thickness(3, 2, 1.5, 2);
-        RightColumn.Width = state == LayoutState.Hidden ? new GridLength(0) : new GridLength(1, GridUnitType.Star);
+        _layout = state;
+        ApplyLayout();
     }
+
+    private static Brush? Custom(string? hex) => ParseColor(hex) is { } c ? new SolidColorBrush(c) : null;
 
     private Brush Res(string key)
     {
@@ -319,8 +358,8 @@ public sealed partial class TaskbarWindow : Window
 
     private void RedrawGraphs()
     {
-        DrawGraph(CpuGraph, _cpuHistory, Res("GraphCpu"));
-        DrawGraph(GpuGraph, _gpuHistory, Res("GraphGpu"));
+        DrawGraph(CpuGraph, _cpuHistory, Custom(_settings.Colors.GraphCpu) ?? Res("GraphCpu"));
+        DrawGraph(GpuGraph, _gpuHistory, Custom(_settings.Colors.GraphGpu) ?? Res("GraphGpu"));
     }
 
     private void DrawGraph(Canvas canvas, Queue<double> history, Brush color)
