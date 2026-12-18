@@ -81,6 +81,9 @@ public sealed class LavaLampRenderer : IDisposable
     public LavaColorBar ColorBar { get; set; } = LavaColorBar.Default;
     public LavaColorVariation Variation { get; set; } = new();
 
+    /// <summary>Multiplier on every blob's starting size (1 = default). RAM usage and the beat still grow and shrink them on top.</summary>
+    public double BubbleScale { get; set; } = 1;
+
     public void Apply(LavaFrameInput input, LavaStyle style)
     {
         _target = input;
@@ -138,7 +141,7 @@ public sealed class LavaLampRenderer : IDisposable
             s.Clear(Colors.Transparent);
             for (int i = 0; i < BlobCount; i++)
             {
-                double r = (5.5 + ((i * 5) % 4) * 0.8) * 1.3 * _size * (h / 42.0) * (1 + 0.35 * beat * (i % 2 == 0 ? 1 : 0.6));
+                double r = (5.5 + ((i * 5) % 4) * 0.8) * 1.3 * BubbleScale * _size * (h / 42.0) * (1 + 0.35 * beat * (i % 2 == 0 ? 1 : 0.6));
                 double x = w * (i + 0.5) / BlobCount + 14 * _turb * Math.Sin(_time * 0.9 + i * 1.7);
                 double y = h * 0.5 + h * 0.34 * Math.Sin(_time * 0.7 + i * 2.3) * Math.Min(1.0, 0.6 + _turb * 0.4);
                 s.FillCircle((float)x, (float)y, (float)r, Shade(bar, variation, reading, i));

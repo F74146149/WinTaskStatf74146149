@@ -39,6 +39,8 @@ public sealed partial class TaskbarWindow : Window
     private readonly ThemeStyle _theme = ThemeStyle.Win11;
     private readonly GraphStyle _graph = GraphStyle.AreaLine;
     private LavaColorBar _colorBar = LavaColorBar.Default;
+    private LavaColorVariation _variation = new();
+    private double _bubbleScale = 1;
     private LavaLampRenderer? _lava;
     private LavaFrameInput _lavaInput;
     private readonly AudioLevelService _audio = new();
@@ -222,6 +224,16 @@ public sealed partial class TaskbarWindow : Window
         if (_lava != null) _lava.ColorBar = bar;
     }
 
+    /// <summary>How the blobs differ in color, and how big they start (multiplier, 1 = default).</summary>
+    public void ApplyLavaTuning(LavaColorVariation variation, double bubbleScale)
+    {
+        _variation = variation;
+        _bubbleScale = Math.Clamp(bubbleScale, 0.8, 2.2);
+        if (_lava == null) return;
+        _lava.Variation = _variation;
+        _lava.BubbleScale = _bubbleScale;
+    }
+
     /// <summary>Theme and graph style: repaint everything that depends on them.</summary>
     private void ApplyTheme(UserSettings s) => Refresh();
 
@@ -246,7 +258,7 @@ public sealed partial class TaskbarWindow : Window
         // The renderer exists only while a module shows the lamp; it never animates while hidden.
         if (lamp)
         {
-            _lava ??= new LavaLampRenderer(LavaHost) { Backdrop = ((SolidColorBrush)Res("FrameFillSolid")).Color, CornerRadius = _theme == ThemeStyle.Win11 ? 5 : 0, ColorBar = _colorBar, Audio = () => _audio.Active ? _audio.Read() : null };
+            _lava ??= new LavaLampRenderer(LavaHost) { Backdrop = ((SolidColorBrush)Res("FrameFillSolid")).Color, CornerRadius = _theme == ThemeStyle.Win11 ? 5 : 0, ColorBar = _colorBar, Variation = _variation, BubbleScale = _bubbleScale, Audio = () => _audio.Active ? _audio.Read() : null };
             _lava.Paused = false;
             _lava.Apply(_lavaInput, LavaStyleFor(_theme));
         }
