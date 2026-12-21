@@ -248,9 +248,10 @@ public sealed class SettingsService
         File.Move(tmp, SettingsPath, overwrite: true);
 
         // 磁碟寫入成功後才更新記憶體中的目前設定。
+        bool startupChanged = s.StartWithWindows != Current.StartWithWindows;
         Current = s;
-        // 依設定啟用或停用目前使用者的 Windows 登入自動啟動。
-        ApplyStartup(s.StartWithWindows);
+        // 僅在開機自動啟動設定真的有變更時，才更新 Windows 登入自動啟動。
+        if (startupChanged) ApplyStartup(s.StartWithWindows);
         // 通知所有已註冊的設定變更處理器。
         RaiseChanged(Current);
     }

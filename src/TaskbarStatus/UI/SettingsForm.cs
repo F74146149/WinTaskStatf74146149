@@ -1,503 +1,763 @@
 using System.ComponentModel;
+using System.Drawing.Drawing2D;
 using System.Runtime.InteropServices;
-using TaskbarStatus.Services;
 using TaskbarStatus.Models;
-// System.ComponentModel 提供設計器屬性註解；Runtime.InteropServices 提供 DWM 原生 API 宣告。
-// 這兩個專案命名空間分別提供設定服務與設定資料模型。
+using TaskbarStatus.Services;
 
 namespace TaskbarStatus.UI;
 
 /// <summary>
-/// WinForms settings window. Edits a clone of the current settings; Save persists + applies, Cancel discards.
-/// Background is a Windows 11 Acrylic backdrop applied through dwmapi.dll (DWMWA_SYSTEMBACKDROP_TYPE).
+/// WinForms settings window styled after Windows 11 Settings (left navigation rail + rounded cards).
+/// Every change updates UserSettings and persists to settings.json immediately.
 /// Must be created and shown on an STA thread.
 /// </summary>
 public sealed class SettingsForm : Form
 {
     // ───────── dwmapi ─────────
-    // 下面是 Windows DWM（Desktop Window Manager）屬性識別碼，與 dwmapi.dll 的原生呼叫搭配使用。
     private const int DWMWA_USE_IMMERSIVE_DARK_MODE = 20;
     private const int DWMWA_WINDOW_CORNER_PREFERENCE = 33;
     private const int DWMWA_SYSTEMBACKDROP_TYPE = 38;
-    private const int DWMSBT_TRANSIENTWINDOW = 3;   // Acrylic
+    private const int DWMSBT_TRANSIENTWINDOW = 3; // Acrylic
     private const int DWMWCP_ROUND = 2;
 
     [StructLayout(LayoutKind.Sequential)]
-    private struct MARGINS { public int Left, Right, Top, Bottom; } // DWM 擴張視窗框架時使用的四邊界距。
+    private struct MARGINS { public int Left, Right, Top, Bottom; }
 
     [DllImport("dwmapi.dll")]
-    private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size); // 設定視窗單一 DWM 屬性。
+    private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
 
     [DllImport("dwmapi.dll")]
-    private static extern int DwmExtendFrameIntoClientArea(IntPtr hwnd, ref MARGINS margins); // 擴張玻璃框架至客戶區。
+    private static extern int DwmExtendFrameIntoClientArea(IntPtr hwnd, ref MARGINS margins);
+
+    // ───────── palette ─────────
+    private static readonly Color SidebarBack = Color.FromArgb(26, 26, 29);
+    private static readonly Color ContentBack = Color.FromArgb(32, 32, 35);
+    private static readonly Color CardBack = Color.FromArgb(40, 40, 44);
+    private static readonly Color CardBorder = Color.FromArgb(58, 58, 64);
+    private static readonly Color InputBack = Color.FromArgb(52, 52, 57);
+    private static readonly Color InputBorder = Color.FromArgb(86, 86, 94);
+    private static readonly Color Accent = Color.FromArgb(91, 194, 248);
+    private static readonly Color TextPrimary = Color.FromArgb(245, 245, 247);
+    private static readonly Color TextMuted = Color.FromArgb(164, 164, 172);
+    private static readonly Color TextDisabled = Color.FromArgb(118, 118, 126);
 
     // ───────── state ─────────
     private readonly SettingsService _service;
-    private bool _acrylic;                          // true 表示目前確實啟用了 DWM 背景效果
-    private Color _glass;                           // Acrylic 啟用時使用純黑，讓底層玻璃透出來
-    private static readonly Color InputBack = Color.FromArgb(48, 48, 52); // 輸入控制項與按鈕背景色。
-    private static readonly Color FallbackBack = Color.FromArgb(32, 32, 32); // Acrylic 不支援時的實心深色背景。
+    private string? _imagePath;
+    private bool _loading;
 
-    // Text sits on opaque cards, NOT on the see-through black. GDI text edges are anti-aliased gray pixels;
-    // on "transparent" black they stay opaque dark-gray and show up as black halos over the bright Acrylic.
-    private static readonly Color CardBack = Color.FromArgb(38, 38, 43); // 卡片使用不透明深灰，避免文字在玻璃上產生灰暈。
-    private string? _imagePath; // 使用者選取的圖片或 GIF 路徑。
+    private readonly List<NavButton> _navButtons = [];
+    private readonly List<Panel> _pages = [];
+    private Panel _contentHost = null!;
+    private TableLayoutPanel _currentCardGrid = null!;
 
-    private TableLayoutPanel _page = null!;    // 垂直堆疊所有設定卡片的容器，背景可透出玻璃效果
-    private TableLayoutPanel _card = null!;    // 目前接收設定列的單一不透明卡片
-    private readonly List<Control> _lavaControls = new(); // Lava lamp 模組專用控制項清單。
-    private readonly List<Control> _imageControls = new(); // 圖片/GIF 模組專用控制項清單。
-
+    // General
     private ComboBox _cboModule = null!;
+    private ComboBox _cboTheme = null!;
+    private ComboBox _cboGraphStyle = null!;
+    private NumericUpDown _numRefresh = null!;
+    private CheckBox _chkStartup = null!;
+
+    // Hardware
     private CheckBox _chkCpuUsage = null!, _chkGpuUsage = null!, _chkCpuTemp = null!, _chkGpuTemp = null!, _chkGraphs = null!;
     private ColorButton _btnText = null!, _btnGraphCpu = null!, _btnGraphGpu = null!, _btnWarning = null!;
-    private NumericUpDown _numWarnCpu = null!, _numWarnGpu = null!, _numRefresh = null!;
-    private CheckBox _chkStartup = null!;
-    private ComboBox _cboMotion = null!, _cboColorSrc = null!;
-    private ColorButton _btnCold = null!, _btnHot = null!;
-    private CheckBox _chkRamSize = null!;
-    private TrackBar _trkIntensity = null!;
-    private Label _lblIntensity = null!, _lblImage = null!;
+    private NumericUpDown _numWarnCpu = null!, _numWarnGpu = null!;
+
+    // Lava lamp
+    private ComboBox _cboColorSrc = null!;
+    private NumericUpDown _numColorMin = null!, _numColorMax = null!;
+    private Label _lblColorUnit = null!;
+    private ColorBarEditor _colorBar = null!;
+    private Button _btnStopColor = null!, _btnRemoveStop = null!;
+    private TrackBar _trkSpread = null!;
+    private Label _lblSpread = null!;
+    private NumericUpDown _numChangeMean = null!, _numChangeAlpha = null!, _numChangeBeta = null!;
+    private TimeSpreadChart _timeSpreadChart = null!;
+    private ComboBox _cboMotion = null!;
+    private CheckBox _chkFollowMusic = null!, _chkRamSize = null!;
+    private TrackBar _trkBubbleScale = null!, _trkIntensity = null!;
+    private Label _lblBubbleScale = null!, _lblIntensity = null!;
     private NumericUpDown _numFps = null!;
+
+    // Media & Image
+    private CheckBox _chkMediaCover = null!, _chkMediaButtons = null!, _chkMediaLampBg = null!;
+    private TrackBar _trkMediaOpacity = null!;
+    private Label _lblMediaOpacity = null!;
+    private NumericUpDown _numScrollSpeed = null!, _numScrollPause = null!;
+    private Label _lblImage = null!;
     private ComboBox _cboFit = null!;
 
     public SettingsForm(SettingsService service)
     {
-        _service = service; // 保存設定服務，之後用它載入、匯入圖片及儲存設定。
+        _service = service;
 
-        // DWMWA_SYSTEMBACKDROP_TYPE needs Windows 11 22H2 (build 22621). The real result is only known once the
-        // window handle exists (ApplyAcrylic); until then assume success and fall back there if it fails.
-        _acrylic = OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22621); // 事先假定 Windows 11 22621+ 支援 Acrylic。
-        _glass = _acrylic ? Color.Black : FallbackBack; // 支援時純黑透明；否則使用實心深灰。
+        AutoScaleDimensions = new SizeF(96f, 96f);
+        AutoScaleMode = AutoScaleMode.Dpi;
 
-        // Scale all hard-coded sizes with the monitor DPI (design units are 96 dpi).
-        AutoScaleDimensions = new SizeF(96f, 96f); // 以 96 DPI 作為介面的設計基準。
-        AutoScaleMode = AutoScaleMode.Dpi; // 根據螢幕 DPI 自動縮放控制項與文字。
+        Text = "WinTaskStat Settings";
+        Font = new Font("Segoe UI", 9.5f);
+        ForeColor = TextPrimary;
+        BackColor = ContentBack;
+        FormBorderStyle = FormBorderStyle.FixedSingle; // FixedDialog 會隱藏標題列圖示，改用 FixedSingle 才能顯示左上角 icon
+        ShowIcon = true;
+        MaximizeBox = false;
+        MinimizeBox = false;
+        StartPosition = FormStartPosition.CenterScreen;
+        ClientSize = new Size(760, 640);
+        ShowInTaskbar = true;
 
-        Text = "WinTaskStat Settings"; // 設定視窗標題。
-        Font = new Font("Segoe UI", 9f); // 統一使用 Segoe UI 字型。
-        ForeColor = Color.White; // 預設前景文字為白色。
-        BackColor = _glass; // 套用 Acrylic 或實心背景色。
-        FormBorderStyle = FormBorderStyle.FixedDialog; // 固定對話框邊框，避免調整視窗大小。
-        MaximizeBox = false; // 隱藏最大化按鈕。
-        MinimizeBox = false; // 隱藏最小化按鈕。
-        StartPosition = FormStartPosition.CenterScreen; // 由螢幕中央開啟視窗。
-        ClientSize = new Size(560, 680); // 設定視窗客戶區尺寸（單位為像素）。
-        ShowInTaskbar = true; // 讓視窗出現在 Windows 工作列。
+        var iconPath = Path.Combine(AppContext.BaseDirectory, "Assets", "WTS.ico");
+        if (File.Exists(iconPath)) Icon = new Icon(iconPath);
 
-        BuildUi(); // 建立所有設定區塊與控制項。
-        LoadToUi(_service.Current); // 將目前設定值載入控制項。
+        BuildUi();
+        WireAutoSave();
+        LoadToUi(_service.Current);
+        SelectPage(0);
     }
 
     protected override void OnLoad(EventArgs e)
     {
-        base.OnLoad(e); // 保留基底 Form 的載入處理邏輯。
-        // At high DPI the scaled window can be taller than the screen; the inner panel scrolls, so just cap it.
-        var area = Screen.FromControl(this).WorkingArea; // 取得視窗所在螢幕可用工作區。
-        if (Height > area.Height) // 若視窗高度超出螢幕可用高度才調整。
+        base.OnLoad(e);
+        var area = Screen.FromControl(this).WorkingArea;
+        if (Height > area.Height)
         {
-            Height = area.Height; // 限制視窗高度在工作區內。
-            CenterToScreen(); // 重新置中視窗。
+            Height = area.Height;
+            CenterToScreen();
         }
     }
 
-    // ───────── Acrylic ─────────
     protected override void OnHandleCreated(EventArgs e)
     {
-        base.OnHandleCreated(e); // 先執行 WinForms 基底視窗控點建立邏輯。
-        ApplyAcrylic(); // 視窗 Handle 建立後才可呼叫 DWM 原生 API。
-    }
-
-    private void ApplyAcrylic()
-    {
-        int dark = 1; // 1 代表啟用沉浸式深色模式。
-        DwmSetWindowAttribute(Handle, DWMWA_USE_IMMERSIVE_DARK_MODE, ref dark, sizeof(int)); // 將標題列與視窗框架設為深色。
-
-        int corner = DWMWCP_ROUND; // 2 代表要求圓角視窗。
-        DwmSetWindowAttribute(Handle, DWMWA_WINDOW_CORNER_PREFERENCE, ref corner, sizeof(int)); // 套用圓角偏好。
-
-        bool ok = false; // 記錄 Acrylic 與框架擴張是否都成功。
-        if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22621)) // 只有 Windows 11 22621 以上支援指定背景類型。
-        {
-            int backdrop = DWMSBT_TRANSIENTWINDOW; // 3 代表暫時視窗的 Acrylic 背景。
-            int hr1 = DwmSetWindowAttribute(Handle, DWMWA_SYSTEMBACKDROP_TYPE, ref backdrop, sizeof(int)); // 設定 Acrylic 背景。
-
-            // Sheet of glass: the backdrop shows through every pixel painted pure black.
-            var m = new MARGINS { Left = -1, Right = -1, Top = -1, Bottom = -1 }; // 四邊使用 -1 表示整個視窗框架延伸。
-            int hr2 = DwmExtendFrameIntoClientArea(Handle, ref m); // 延伸玻璃框架到客戶區。
-
-            ok = hr1 == 0 && hr2 == 0;   // 兩個 HRESULT 都是 0（S_OK）才視為 Acrylic 成功。
-        }
-
-        if (!ok && _acrylic) UseSolidFallback(); // 原生呼叫失敗時改用不透明深色背景。
-    }
-
-    /// <summary>Acrylic could not be applied: replace the "see-through" black with an opaque dark gray.</summary>
-    private void UseSolidFallback()
-    {
-        _acrylic = false; // 記錄 Acrylic 已停用。
-        _glass = FallbackBack; // 後續背景使用實心深灰。
-        Recolor(this, Color.Black, FallbackBack); // 將所有純黑背景遞迴改為實心背景色。
-    }
-
-    private static void Recolor(Control control, Color from, Color to)
-    {
-        // User-chosen swatch colors (ColorButton) must never be touched, even if the user picked black.
-        // 使用者自行選的 ColorButton 黑色不能被全域背景替換邏輯改變。
-        if (control is ColorButton) return; // 發現色彩按鈕時直接略過，不修改其背景。
-        if (control.BackColor == from) control.BackColor = to; // 只有背景是來源純黑時才改成回退色。
-        foreach (Control child in control.Controls) Recolor(child, from, to); // 逐一遞迴處理子控制項。
+        base.OnHandleCreated(e);
+        int dark = 1;
+        DwmSetWindowAttribute(Handle, DWMWA_USE_IMMERSIVE_DARK_MODE, ref dark, sizeof(int));
+        int corner = DWMWCP_ROUND;
+        DwmSetWindowAttribute(Handle, DWMWA_WINDOW_CORNER_PREFERENCE, ref corner, sizeof(int));
     }
 
     // ───────── UI construction ─────────
     private void BuildUi()
     {
-        _page = new TableLayoutPanel
+        var sidebar = new Panel
         {
-            Dock = DockStyle.Top, // 將主頁面面板停靠在視窗上方。
-            AutoSize = true, // 根據內容自動決定高度。
-            AutoSizeMode = AutoSizeMode.GrowAndShrink, // 同時允許面板依內容放大或縮小。
-            ColumnCount = 1, // 主頁面只建立一欄。
-            Padding = new Padding(14, 12, 14, 4), // 設定頁面內距。
-            BackColor = _glass // 套用玻璃或回退背景。
+            Dock = DockStyle.Left,
+            Width = 176,
+            BackColor = SidebarBack,
+            Padding = new Padding(12, 16, 12, 16)
         };
-        _page.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100)); // 唯一欄位佔滿 100% 寬度。
 
-        var scroll = new Panel { Dock = DockStyle.Fill, AutoScroll = true, BackColor = _glass }; // 建立可捲動主容器。
-        scroll.Controls.Add(_page); // 將主頁面放進捲動容器。
-
-        // — Right frame module —
-        Section("Taskbar");
-        _cboModule = Combo(("RAM + VRAM", RightModule.RamVram), // 建立右側模組下拉選單的第一個選項。
-                           ("SMTC / Now playing", RightModule.Smtc),
-                           ("Live lava lamp", RightModule.LavaLamp),
-                           ("Image / GIF", RightModule.ImageGif));
-        _cboModule.SelectedIndexChanged += (_, _) => UpdateEnabledState(); // 模組切換時更新專屬控制項可用狀態。
-        Row("Module:", _cboModule); // 在 Taskbar 卡片中加入模組選擇列。
-
-        // — Hardware frame —
-        Section("Hardware");
-        _chkCpuUsage = Check("CPU usage"); _chkGpuUsage = Check("GPU usage"); // 建立 CPU/GPU 使用率顯示核取方塊。
-        Row("Show usage:", Flow(_chkCpuUsage, _chkGpuUsage)); // 把兩個使用率選項並排放入同一列。
-        _chkCpuTemp = Check("CPU temp"); _chkGpuTemp = Check("GPU temp"); _chkGraphs = Check("Mini graphs"); // 建立溫度與小圖顯示選項。
-        Row("Show temp:", Flow(_chkCpuTemp, _chkGpuTemp, _chkGraphs)); // 把溫度與小圖選項放入同一列。
-
-        _btnText = new ColorButton(_glass, allowNull: true); // 建立文字色彩按鈕，允許恢復為 null 預設值。
-        _btnWarning = new ColorButton(_glass); // 建立警告色彩按鈕；不允許清除為空。
-        var clearText = SmallButton("Default", (_, _) => _btnText.Value = null); // 建立文字色彩恢復預設按鈕。
-        Row("Colors:", Flow(Caption("Text"), _btnText, clearText, Caption("Warning"), _btnWarning)); // 排列文字與警告色設定。
-
-        _btnGraphCpu = new ColorButton(_glass, allowNull: true); // 建立 CPU 小圖色彩按鈕。
-        _btnGraphGpu = new ColorButton(_glass, allowNull: true); // 建立 GPU 小圖色彩按鈕。
-        var clearGraph = SmallButton("Default", (_, _) => { _btnGraphCpu.Value = null; _btnGraphGpu.Value = null; }); // 同時清除兩個圖表色彩。
-        Row("Graph colors:", Flow(Caption("CPU"), _btnGraphCpu, Caption("GPU"), _btnGraphGpu, clearGraph)); // 排列圖表色彩設定。
-
-        _numWarnCpu = Num(30, 120, 1, 70); _numWarnGpu = Num(30, 120, 1, 70); // 建立 CPU/GPU 警告溫度輸入框，範圍 30–120°C。
-        Row("Warning (°C):", Flow(Caption("CPU"), _numWarnCpu, Caption("GPU"), _numWarnGpu)); // 排列兩個警告溫度設定。
-
-        _numRefresh = Num(250, 10_000, 250, 90); // 建立重新整理間隔輸入框，範圍 250–10000 毫秒。
-        _chkStartup = Check("Start with Windows"); // 建立開機自動啟動選項。
-        Row("Refresh (ms):", Flow(_numRefresh, _chkStartup)); // 在同一列放入重新整理間隔與開機啟動設定。
-
-        // — Lava lamp —
-        Section("Lava lamp");
-        _cboMotion = Combo(("CPU usage", MotionSource.CpuUsage), ("GPU usage", MotionSource.GpuUsage)); // Lava lamp 動畫來源可選 CPU 或 GPU 使用率。
-        _cboColorSrc = Combo(("Max temperature", LavaColorSource.MaxTemp),
-                             ("CPU temperature", LavaColorSource.CpuTemp),
-                             ("GPU temperature", LavaColorSource.GpuTemp),
-                             ("CPU usage", LavaColorSource.CpuUsage),
-                             ("GPU usage", LavaColorSource.GpuUsage),
-                             ("RAM usage", LavaColorSource.RamUsage),
-                             ("Volume", LavaColorSource.Volume)); // 增加音量作為 Lava lamp 色彩來源。
-        _btnCold = new ColorButton(_glass); // 建立漸層冷色端色彩按鈕。
-        _btnHot = new ColorButton(_glass); // 建立漸層熱色端色彩按鈕。
-        _chkRamSize = Check("RAM usage controls blob size"); // 建立記憶體使用率控制氣泡大小選項。
-        _trkIntensity = new TrackBar
+        _contentHost = new Panel
         {
-            Minimum = 0, Maximum = 200, TickStyle = TickStyle.None, AutoSize = false, // 強度範圍為 0–200%，不顯示刻度。
-            Width = 190, Height = 26, BackColor = CardBack, Margin = new Padding(0, 2, 0, 2) // 設定滑桿尺寸、背景與外距。
+            Dock = DockStyle.Fill,
+            BackColor = ContentBack
         };
-        _lblIntensity = Caption("1.00"); // 顯示預設強度 1.00 倍。
-        _trkIntensity.ValueChanged += (_, _) => _lblIntensity.Text = (_trkIntensity.Value / 100.0).ToString("0.00"); // 拖動滑桿時同步顯示百分比倍率。
-        _numFps = Num(5, 60, 5, 70); // 建立 FPS 輸入框，範圍 5–60 幀。
 
-        _lavaControls.Add(Row("Motion source:", _cboMotion)); // 記錄動畫來源列供模組切換時啟停。
-        _lavaControls.Add(Row("Color source:", _cboColorSrc)); // 記錄色彩來源列供模組切換時啟停。
-        _lavaControls.Add(Row("Palette:", Flow(Caption("Cold"), _btnCold, Caption("Hot"), _btnHot))); // 記錄冷熱漸層列。
-        _lavaControls.Add(Row("RAM mapping:", _chkRamSize)); // 記錄 RAM 映射選項列。
-        _lavaControls.Add(Row("Intensity:", Flow(_trkIntensity, _lblIntensity))); // 記錄強度滑桿列。
-        _lavaControls.Add(Row("FPS:", _numFps)); // 記錄 FPS 列。
+        Controls.Add(_contentHost);
+        Controls.Add(sidebar);
 
-        // — Image / GIF —
-        Section("Image / GIF");
+        string[] navTitles = ["General", "Hardware", "Lava lamp", "Media & Image"];
+        // Add in reverse because DockStyle.Top stacks from bottom to top in Controls order.
+        for (int i = navTitles.Length - 1; i >= 0; i--)
+        {
+            int idx = i;
+            var btn = new NavButton(navTitles[i])
+            {
+                Dock = DockStyle.Top,
+                Height = 38,
+                Margin = new Padding(0, 0, 0, 4)
+            };
+            btn.Click += (_, _) => SelectPage(idx);
+            sidebar.Controls.Add(btn);
+            _navButtons.Insert(0, btn);
+
+            // Small vertical spacer between nav items
+            sidebar.Controls.Add(new Panel { Dock = DockStyle.Top, Height = 4, BackColor = SidebarBack });
+        }
+
+        _pages.Add(BuildGeneralPage());
+        _pages.Add(BuildHardwarePage());
+        _pages.Add(BuildLavaLampPage());
+        _pages.Add(BuildMediaImagePage());
+
+        foreach (var page in _pages)
+        {
+            page.Dock = DockStyle.Fill;
+            page.Visible = false;
+            _contentHost.Controls.Add(page);
+        }
+    }
+
+    private void SelectPage(int index)
+    {
+        for (int i = 0; i < _pages.Count; i++)
+        {
+            _pages[i].Visible = i == index;
+            _navButtons[i].Selected = i == index;
+        }
+    }
+
+    private Panel BuildGeneralPage()
+    {
+        var (scroll, stack) = CreatePage("General", "Choose the right taskbar module, visual style, and refresh rate.");
+
+        AddCard(stack, "TASKBAR");
+        _cboModule = Combo(
+            ("RAM + VRAM", RightModule.RamVram),
+            ("SMTC / Now playing", RightModule.Smtc),
+            ("Live lava lamp", RightModule.LavaLamp),
+            ("Image / GIF", RightModule.ImageGif));
+        Row("Right module:", _cboModule);
+
+        _cboTheme = Combo(
+            ("Windows 11 (rounded)", ThemeStyle.Win11),
+            ("Windows 10 (flat)", ThemeStyle.Win10));
+        Row("Theme style:", _cboTheme);
+
+        _cboGraphStyle = Combo(
+            ("Area line", GraphStyle.AreaLine),
+            ("Line", GraphStyle.Line),
+            ("Bars", GraphStyle.Bars));
+        Row("Graph style:", _cboGraphStyle);
+
+        AddCard(stack, "SYSTEM");
+        _numRefresh = Num(250, 5000, 50, 86);
+        Row("Refresh (ms):", Flow(_numRefresh, Hint("250 – 5000 ms")));
+
+        _chkStartup = Check("Start with Windows");
+        Row("Startup:", _chkStartup);
+
+        return scroll;
+    }
+
+    private Panel BuildHardwarePage()
+    {
+        var (scroll, stack) = CreatePage("Hardware", "Configure CPU and GPU readouts, mini graphs, colors, and temperature warnings.");
+
+        AddCard(stack, "DISPLAY");
+        _chkCpuUsage = Check("CPU usage");
+        _chkGpuUsage = Check("GPU usage");
+        Row("Show usage:", Flow(_chkCpuUsage, _chkGpuUsage));
+
+        _chkCpuTemp = Check("CPU temp");
+        _chkGpuTemp = Check("GPU temp");
+        Row("Show temp:", Flow(_chkCpuTemp, _chkGpuTemp));
+
+        _chkGraphs = Check("Show mini graphs");
+        Row("Mini graphs:", _chkGraphs);
+
+        AddCard(stack, "COLORS");
+        _btnText = new ColorButton(allowNull: true);
+        var clearText = FlatButton("Default", (_, _) => { _btnText.Value = null; SaveFromUi(); }, width: 76);
+        Row("Text color:", Flow(_btnText, clearText));
+
+        _btnGraphCpu = new ColorButton(allowNull: true);
+        _btnGraphGpu = new ColorButton(allowNull: true);
+        var clearGraph = FlatButton("Default", (_, _) => { _btnGraphCpu.Value = null; _btnGraphGpu.Value = null; SaveFromUi(); }, width: 76);
+        Row("Graph colors:", Flow(Caption("CPU"), _btnGraphCpu, Caption("GPU"), _btnGraphGpu, clearGraph));
+
+        _btnWarning = new ColorButton();
+        Row("Warning color:", _btnWarning);
+
+        AddCard(stack, "WARNINGS");
+        _numWarnCpu = Num(40, 120, 1, 74);
+        _numWarnGpu = Num(40, 120, 1, 74);
+        Row("Warning (°C):", Flow(Caption("CPU"), _numWarnCpu, Caption("GPU"), _numWarnGpu, Hint("40 – 120 °C")));
+
+        return scroll;
+    }
+
+    private Panel BuildLavaLampPage()
+    {
+        var (scroll, stack) = CreatePage("Lava lamp", "These apply when the right frame is Live lava lamp or Now playing.");
+
+        AddCard(stack, "COLOR");
+        _cboColorSrc = Combo(
+            ("Max temperature", LavaColorSource.MaxTemp),
+            ("CPU temperature", LavaColorSource.CpuTemp),
+            ("GPU temperature", LavaColorSource.GpuTemp),
+            ("CPU usage", LavaColorSource.CpuUsage),
+            ("GPU usage", LavaColorSource.GpuUsage),
+            ("RAM usage", LavaColorSource.RamUsage),
+            ("Volume", LavaColorSource.Volume));
+        Row("Color changes by:", _cboColorSrc);
+
+        _numColorMin = DecimalNum(-20, 150, 1, 0, 74);
+        _numColorMax = DecimalNum(-20, 150, 1, 0, 74);
+        _lblColorUnit = Hint("°C (min < max)");
+        Row("Range:", Flow(Caption("Min"), _numColorMin, Caption("Max"), _numColorMax, _lblColorUnit));
+
+        // Interactive color bar + stop action buttons + helper text
+        _colorBar = new ColorBarEditor { Width = 360, Height = 38, Margin = new Padding(0, 2, 0, 6) };
+        _btnStopColor = FlatButton("Stop color…", (_, _) => PickSelectedStopColor(), width: 118);
+        _btnRemoveStop = FlatButton("Remove stop", (_, _) => _colorBar.RemoveSelected(), width: 118);
+        var stopHint = Hint("Drag to move · click to add · right-click to remove");
+        stopHint.Margin = new Padding(0, 4, 0, 2);
+
+        var barBlock = new TableLayoutPanel
+        {
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            ColumnCount = 1,
+            BackColor = CardBack,
+            Margin = Padding.Empty
+        };
+        barBlock.Controls.Add(_colorBar);
+        barBlock.Controls.Add(Flow(_btnStopColor, _btnRemoveStop));
+        barBlock.Controls.Add(stopHint);
+        Row("Color bar:", barBlock);
+
+        _trkSpread = Slider(0, 100, 220);
+        _lblSpread = ValueLabel("15%");
+        _trkSpread.ValueChanged += (_, _) => _lblSpread.Text = $"{_trkSpread.Value}%";
+        Row("Blob difference:", Flow(_trkSpread, _lblSpread));
+
+        _numChangeMean = DecimalNum(0.2m, 5.0m, 0.1m, 1, 74);
+        Row("Change time (s):", Flow(_numChangeMean, Hint("mean per blob, 0.2 – 5")));
+
+        _numChangeAlpha = DecimalNum(0.05m, 5.0m, 0.05m, 2, 74);
+        _numChangeBeta = DecimalNum(0.5m, 5.0m, 0.1m, 1, 74);
+        Row("Spread / shape:", Flow(Caption("α"), _numChangeAlpha, Caption("β"), _numChangeBeta));
+
+        _timeSpreadChart = new TimeSpreadChart { Width = 360, Height = 92, Margin = new Padding(0, 4, 0, 2) };
+        Row("Time spread:", _timeSpreadChart);
+
+        AddCard(stack, "MOTION & SIZE");
+        _cboMotion = Combo(("CPU usage", MotionSource.CpuUsage), ("GPU usage", MotionSource.GpuUsage));
+        Row("Motion source:", _cboMotion);
+
+        _chkFollowMusic = Check("React to music volume & beat");
+        Row("Follow music:", _chkFollowMusic);
+
+        _chkRamSize = Check("RAM usage controls blob size");
+        Row("RAM mapping:", _chkRamSize);
+
+        _trkBubbleScale = Slider(50, 200, 220);
+        _trkBubbleScale.SmallChange = 5;
+        _trkBubbleScale.LargeChange = 10;
+        _lblBubbleScale = ValueLabel("100%");
+        _trkBubbleScale.ValueChanged += (_, _) => _lblBubbleScale.Text = $"{_trkBubbleScale.Value}%";
+        Row("Bubble scale:", Flow(_trkBubbleScale, _lblBubbleScale));
+
+        _trkIntensity = Slider(20, 200, 220);
+        _lblIntensity = ValueLabel("1.00");
+        _trkIntensity.ValueChanged += (_, _) => _lblIntensity.Text = (_trkIntensity.Value / 100.0).ToString("0.00");
+        Row("Intensity:", Flow(_trkIntensity, _lblIntensity));
+
+        _numFps = Num(15, 60, 5, 74);
+        Row("FPS:", Flow(_numFps, Hint("15 – 60")));
+
+        return scroll;
+    }
+
+    private Panel BuildMediaImagePage()
+    {
+        var (scroll, stack) = CreatePage("Media & Image", "Configure the Now playing (SMTC) panel and custom Image / GIF module.");
+
+        AddCard(stack, "NOW PLAYING (SMTC)");
+        _chkMediaCover = Check("Show album cover");
+        _chkMediaButtons = Check("Show media buttons");
+        Row("Display:", Flow(_chkMediaCover, _chkMediaButtons));
+
+        _chkMediaLampBg = Check("Show lava lamp behind Now playing");
+        Row("Background:", _chkMediaLampBg);
+
+        _trkMediaOpacity = Slider(10, 100, 220);
+        _lblMediaOpacity = ValueLabel("45%");
+        _trkMediaOpacity.ValueChanged += (_, _) => _lblMediaOpacity.Text = $"{_trkMediaOpacity.Value}%";
+        Row("Lamp opacity:", Flow(_trkMediaOpacity, _lblMediaOpacity));
+
+        _numScrollSpeed = Num(10, 100, 5, 74);
+        Row("Scroll speed:", Flow(_numScrollSpeed, Hint("10 – 100 px / s")));
+
+        _numScrollPause = DecimalNum(0m, 5m, 0.5m, 1, 74);
+        Row("Scroll pause (s):", Flow(_numScrollPause, Hint("0 – 5 s before & after")));
+
+        AddCard(stack, "IMAGE / GIF");
         _lblImage = new Label
         {
-            AutoSize = false, AutoEllipsis = true, Width = 200, Height = 24, TextAlign = ContentAlignment.MiddleLeft, // 固定尺寸、省略過長路徑並靠左垂直置中。
-            ForeColor = Color.Silver, BackColor = CardBack, Margin = new Padding(8, 3, 0, 3), Tag = "muted" // 使用銀灰文字、卡片背景並標記為 muted。
+            AutoSize = false,
+            AutoEllipsis = true,
+            Width = 190,
+            Height = 26,
+            TextAlign = ContentAlignment.MiddleLeft,
+            ForeColor = TextMuted,
+            BackColor = CardBack,
+            Margin = new Padding(6, 2, 0, 2)
         };
-        var choose = SmallButton("Choose file…", (_, _) => ChooseImage()); // 建立選取圖片檔案按鈕。
-        var clear = SmallButton("Clear", (_, _) => SetImagePath(null)); // 建立清除圖片路徑按鈕。
-        _imageControls.Add(Row("File:", Flow(choose, clear, _lblImage))); // 記錄檔案選取列供模組切換時啟停。
-        _cboFit = Combo(("Fit", ImageFitMode.Fit), ("Fill", ImageFitMode.Fill)); // 建立完整容納或填滿裁切的縮放模式選項。
-        _imageControls.Add(Row("Fit mode:", _cboFit)); // 記錄縮放模式列供模組切換時啟停。
+        var choose = FlatButton("Choose file…", (_, _) => ChooseImage(), width: 104);
+        var clear = FlatButton("Clear", (_, _) => { SetImagePath(null); SaveFromUi(); }, width: 68);
+        Row("File:", Flow(choose, clear, _lblImage));
 
-        // — Save / Cancel bar —
-        var save = new Button { Text = "Save", DialogResult = DialogResult.None, Width = 96, Height = 30 }; // 建立儲存按鈕，點擊後由 OnSave 決定對話框結果。
-        var cancel = new Button { Text = "Cancel", DialogResult = DialogResult.Cancel, Width = 96, Height = 30 }; // 建立取消按鈕，點擊後直接設為 Cancel。
-        StyleButton(save); StyleButton(cancel); // 套用統一深色 Flat 按鈕外觀。
-        save.Click += OnSave; // 點擊儲存時呼叫 OnSave。
-        AcceptButton = save; // Enter 鍵預設觸發儲存。
-        CancelButton = cancel; // Escape 鍵預設觸發取消。
+        _cboFit = Combo(("Fit", ImageFitMode.Fit), ("Fill", ImageFitMode.Fill));
+        Row("Fit mode:", _cboFit);
 
-        var bar = new FlowLayoutPanel
-        {
-            Dock = DockStyle.Bottom, Height = 54, FlowDirection = FlowDirection.RightToLeft, // 底部固定高度、按鈕由右向左排列。
-            Padding = new Padding(18, 10, 18, 0), BackColor = _glass // 設定按鈕列內距與背景。
-        };
-        bar.Controls.Add(cancel); // 由右向左配置時先加入取消按鈕。
-        bar.Controls.Add(save); // 再加入儲存按鈕。
-
-        Controls.Add(scroll);   // 先填滿中間區域，再加入停靠邊界的控制項。
-        Controls.Add(bar); // 將底部按鈕列加入視窗。
+        return scroll;
     }
 
     // ───────── Layout helpers ─────────
-    /// <summary>Starts a new card (opaque rounded-looking panel) with a bold title; following Row() calls fill it.</summary>
-    private void Section(string title)
+    private (Panel scroll, TableLayoutPanel stack) CreatePage(string title, string subtitle)
     {
-        _card = new TableLayoutPanel
+        var scroll = new Panel
         {
-            Dock = DockStyle.Fill, // 卡片填滿可用水平空間。
-            AutoSize = true, // 卡片高度依列數自動增長。
-            AutoSizeMode = AutoSizeMode.GrowAndShrink, // 同時允許依內容縮回合適高度。
-            ColumnCount = 2, // 卡片分為標籤欄與控制項欄。
-            Padding = new Padding(14, 8, 14, 10), // 設定卡片內部留白。
-            Margin = new Padding(0, 0, 0, 10), // 卡片底部保留間距。
-            BackColor = CardBack // 使用不透明深灰卡片背景。
+            AutoScroll = true,
+            BackColor = ContentBack,
+            Padding = new Padding(26, 22, 26, 22)
         };
-        _card.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 130)); // 標籤欄固定約 130 像素。
-        _card.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100)); // 控制項欄佔用剩餘寬度。
-        _page.Controls.Add(_card); // 將新卡片加入垂直頁面。
 
+        var stack = new TableLayoutPanel
+        {
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            ColumnCount = 1,
+            BackColor = ContentBack,
+            Margin = Padding.Empty,
+            Padding = new Padding(0, 0, 0, 16)
+        };
+        stack.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+
+        var lblTitle = new Label
+        {
+            Text = title,
+            AutoSize = true,
+            Font = new Font("Segoe UI Semibold", 18f),
+            ForeColor = TextPrimary,
+            BackColor = ContentBack,
+            Margin = new Padding(0, 0, 0, 4)
+        };
+
+        var lblSub = new Label
+        {
+            Text = subtitle,
+            AutoSize = true,
+            Font = new Font("Segoe UI", 9.5f),
+            ForeColor = TextMuted,
+            BackColor = ContentBack,
+            Margin = new Padding(0, 0, 0, 16)
+        };
+
+        stack.Controls.Add(lblTitle);
+        stack.Controls.Add(lblSub);
+        scroll.Controls.Add(stack);
+        return (scroll, stack);
+    }
+
+    private void AddCard(TableLayoutPanel stack, string sectionHeader)
+    {
+        var card = new RoundedCard
+        {
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            Padding = new Padding(18, 14, 18, 14),
+            Margin = new Padding(0, 0, 0, 14)
+        };
+
+        var grid = new TableLayoutPanel
+        {
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            ColumnCount = 2,
+            BackColor = CardBack,
+            Margin = Padding.Empty
+        };
+        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 138));
+        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+
+        var hdr = new Label
+        {
+            Text = sectionHeader,
+            AutoSize = true,
+            Font = new Font("Segoe UI Semibold", 8.5f),
+            ForeColor = Accent,
+            BackColor = CardBack,
+            Margin = new Padding(0, 0, 0, 10)
+        };
+        grid.Controls.Add(hdr);
+        grid.SetColumnSpan(hdr, 2);
+
+        card.Controls.Add(grid);
+        stack.Controls.Add(card);
+        _currentCardGrid = grid;
+    }
+
+    private void Row(string label, Control control)
+    {
         var l = new Label
         {
-            Text = title, AutoSize = true, ForeColor = Color.White, BackColor = CardBack, // 設定標題文字與背景。
-            Font = new Font(Font, FontStyle.Bold), Margin = new Padding(0, 2, 0, 6) // 標題使用粗體並保留上下間距。
+            Text = label,
+            AutoSize = true,
+            ForeColor = TextPrimary,
+            BackColor = CardBack,
+            Anchor = AnchorStyles.Left,
+            Margin = new Padding(0, 7, 10, 7)
         };
-        _card.Controls.Add(l); // 將標題加入卡片。
-        _card.SetColumnSpan(l, 2); // 標題橫跨兩個欄位。
+        control.Margin = new Padding(0, 4, 0, 4);
+        control.Anchor = AnchorStyles.Left;
+        _currentCardGrid.Controls.Add(l);
+        _currentCardGrid.Controls.Add(control);
     }
 
-    /// <summary>Adds "label | control" and returns the label+control pair as one group-able container.</summary>
-    private Control Row(string label, Control control)
-    {
-        var l = new Label
-        {
-            Text = label, AutoSize = true, ForeColor = Color.White, BackColor = CardBack, // 建立左側設定標籤。
-            Anchor = AnchorStyles.Left, Margin = new Padding(0, 6, 8, 6) // 靠左並設定上下左右間距。
-        };
-        control.Margin = new Padding(0, 3, 0, 3); // 統一設定控制項上下間距。
-        control.Anchor = AnchorStyles.Left; // 控制項靠左錨定。
-        _card.Controls.Add(l); // 將標籤加入卡片。
-        _card.Controls.Add(control); // 將控制項加入卡片。
-        // Group both so Enabled toggling covers the label as well (disabled label = greyed out).
-        return new RowHandle(l, control); // 傳回標籤與控制項的共同啟停容器。
-    }
-
-    private static readonly Color TextNormal = Color.White;
-    private static readonly Color TextMuted = Color.Silver;
-    // Text of an inactive row. Light gray on purpose: a really disabled WinForms control is drawn in system
-    // gray (~#6D6D6D), which is unreadable on the dark cards. Set this to Color.White to make it identical.
-    private static readonly Color TextDisabled = Color.FromArgb(165, 165, 172);
-
-    /// <summary>Shows a control as active/inactive without WinForms' unreadable disabled text color.</summary>
-    private static void SetLook(Control c, bool on)
-    {
-        switch (c) //依控制項型別套用不同的啟用或停用外觀。
-        {
-            case Label l:
-                l.ForeColor = !on ? TextDisabled : (l.Tag as string == "muted" ? TextMuted : TextNormal); // 停用時灰色；啟用時依 muted 標記選白色或銀灰。
-                break;
-            case CheckBox cb:
-                cb.AutoCheck = on;                       // Enabled stays true; AutoCheck=false blocks toggling
-                cb.ForeColor = on ? TextNormal : TextDisabled;
-                break;
-            case ColorButton cbtn:
-                cbtn.Locked = !on;                       // keep the swatch color; just ignore clicks
-                break;
-            case LockableButton b:
-                b.Locked = !on;
-                b.ForeColor = on ? TextNormal : TextDisabled;
-                break;
-            case FlowLayoutPanel f:
-                foreach (Control child in f.Controls) SetLook(child, on);
-                break;
-            default:
-                c.Enabled = on;                          // ComboBox, NumericUpDown, TrackBar
-                break;
-        }
-    }
-
-    /// <summary>Zero-size marker that carries a label+control pair; Enabled is forwarded to both (see SetLook).</summary>
-    private sealed class RowHandle : Control
-    {
-        private readonly Control _a, _b; // 儲存同一列中的標籤與控制項。
-        public RowHandle(Control a, Control b) { _a = a; _b = b; Visible = false; } // 建構標記物件並隱藏，避免佔用版面。
-        protected override void OnEnabledChanged(EventArgs e)
-        {
-            SetLook(_a, Enabled); // 啟停狀態變更時同步套用到標籤。
-            SetLook(_b, Enabled); // 啟停狀態變更時同步套用到控制項。
-            base.OnEnabledChanged(e); // 保留基底 Control 的事件處理。
-        }
-    }
-
-    private FlowLayoutPanel Flow(params Control[] children)
+    private static FlowLayoutPanel Flow(params Control[] children)
     {
         var f = new FlowLayoutPanel
         {
-            AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, WrapContents = false, // 不換行並依子控制項自動調整。
-            FlowDirection = FlowDirection.LeftToRight, BackColor = CardBack, Margin = Padding.Empty // 子項從左到右排列。
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            WrapContents = false,
+            FlowDirection = FlowDirection.LeftToRight,
+            BackColor = CardBack,
+            Margin = Padding.Empty
         };
-        f.Controls.AddRange(children); // 一次加入所有同列控制項。
-        return f; // 傳回建立好的水平容器。
+        f.Controls.AddRange(children);
+        return f;
     }
 
-    private Label Caption(string text) => new()
+    private static Label Caption(string text) => new()
     {
-        Text = text, AutoSize = true, ForeColor = Color.White, BackColor = CardBack, // 建立白色小標題文字。
-        Margin = new Padding(8, 7, 6, 0) // 設定文字周圍間距。
+        Text = text,
+        AutoSize = true,
+        ForeColor = TextPrimary,
+        BackColor = CardBack,
+        Margin = new Padding(4, 6, 6, 0)
     };
 
-    private CheckBox Check(string text) => new()
+    private static Label Hint(string text) => new()
     {
-        Text = text, AutoSize = true, ForeColor = Color.White, BackColor = CardBack, // 建立白色核取方塊。
-        Margin = new Padding(0, 3, 18, 3) // 設定核取方塊間距。
+        Text = text,
+        AutoSize = true,
+        Font = new Font("Segoe UI", 8.8f),
+        ForeColor = TextMuted,
+        BackColor = CardBack,
+        Margin = new Padding(8, 6, 0, 0)
     };
 
-    private NumericUpDown Num(int min, int max, int step, int width) => new()
+    private static Label ValueLabel(string text) => new()
     {
-        Minimum = min, Maximum = max, Increment = step, Width = width, // 設定數值上下界、步進與寬度。
-        BackColor = InputBack, ForeColor = Color.White, BorderStyle = BorderStyle.FixedSingle, // 設定深色輸入外觀。
-        Margin = new Padding(0, 3, 12, 3) // 設定數值框間距。
+        Text = text,
+        AutoSize = true,
+        ForeColor = TextMuted,
+        BackColor = CardBack,
+        Margin = new Padding(8, 5, 0, 0)
     };
 
-    private Button SmallButton(string text, EventHandler onClick)
+    private static CheckBox Check(string text) => new()
     {
-        var b = new LockableButton { Text = text, AutoSize = true, Height = 26, Margin = new Padding(6, 1, 6, 1) }; // 建立可停用的小按鈕。
-        StyleButton(b); //套用統一深色 Flat 按鈕樣式。
-        b.Click += onClick; // 註冊點擊時執行的處理委派。
-        return b; // 傳回建立好的按鈕。
-    }
+        Text = text,
+        AutoSize = true,
+        ForeColor = TextPrimary,
+        BackColor = CardBack,
+        Margin = new Padding(0, 4, 18, 4)
+    };
 
-    private static void StyleButton(Button b)
+    private static NumericUpDown Num(int min, int max, int step, int width) =>
+        DecimalNum(min, max, step, 0, width);
+
+    private static NumericUpDown DecimalNum(decimal min, decimal max, decimal step, int decimals, int width) => new()
     {
-        b.FlatStyle = FlatStyle.Flat; // 使用不繪製系統立體效果的 Flat 樣式。
-        b.BackColor = InputBack; // 套用深色按鈕背景。
-        b.ForeColor = Color.White; // 套用白色按鈕文字。
-        b.UseVisualStyleBackColor = false; // 不讓系統覆蓋自訂背景色。
-        b.FlatAppearance.BorderColor = Color.FromArgb(110, 110, 115); // 設定中灰色邊框。
+        Minimum = min,
+        Maximum = max,
+        Increment = step,
+        DecimalPlaces = decimals,
+        Width = width,
+        BackColor = InputBack,
+        ForeColor = TextPrimary,
+        BorderStyle = BorderStyle.FixedSingle,
+        Margin = new Padding(0, 3, 10, 3)
+    };
+
+    private static TrackBar Slider(int min, int max, int width) => new()
+    {
+        Minimum = min,
+        Maximum = max,
+        TickStyle = TickStyle.None,
+        AutoSize = false,
+        Width = width,
+        Height = 26,
+        BackColor = CardBack,
+        Margin = new Padding(0, 2, 0, 2)
+    };
+
+    private static Button FlatButton(string text, EventHandler onClick, int width = 96)
+    {
+        var b = new RoundedButton
+        {
+            Text = text,
+            Width = width,
+            Height = 28,
+            Margin = new Padding(0, 2, 8, 2)
+        };
+        b.Click += onClick;
+        return b;
     }
 
     private sealed record Choice<T>(string Text, T Value)
     {
-        public override string ToString() => Text; // 讓下拉選單顯示使用者可讀的文字。
+        public override string ToString() => Text;
     }
 
-    private ComboBox Combo<T>(params (string text, T value)[] items)
+    private static ComboBox Combo<T>(params (string text, T value)[] items)
     {
         var c = new ComboBox
         {
-            DropDownStyle = ComboBoxStyle.DropDownList, FlatStyle = FlatStyle.Flat, Width = 210, // 不允許手動輸入，只能選清單項目。
-            BackColor = InputBack, ForeColor = Color.White // 套用深色下拉選單外觀。
+            DropDownStyle = ComboBoxStyle.DropDownList,
+            FlatStyle = FlatStyle.Flat,
+            Width = 220,
+            BackColor = InputBack,
+            ForeColor = TextPrimary
         };
-        foreach (var (text, value) in items) c.Items.Add(new Choice<T>(text, value)); // 建立文字與實際值配對的選項。
-        c.SelectedIndex = 0; // 預設選取第一個項目。
-        return c; // 傳回設定好的下拉選單。
+        foreach (var (text, value) in items) c.Items.Add(new Choice<T>(text, value));
+        c.SelectedIndex = 0;
+        return c;
     }
 
-    private static T Selected<T>(ComboBox c) => ((Choice<T>)c.SelectedItem!).Value; // 從下拉選單取出目前選項的型別化值。
+    private static T Selected<T>(ComboBox c) => ((Choice<T>)c.SelectedItem!).Value;
 
     private static void Select<T>(ComboBox c, T value)
     {
         foreach (Choice<T> item in c.Items)
         {
-            if (EqualityComparer<T>.Default.Equals(item.Value, value)) { c.SelectedItem = item; return; } // 找到相等值就選取並結束。
+            if (EqualityComparer<T>.Default.Equals(item.Value, value)) { c.SelectedItem = item; return; }
         }
-        c.SelectedIndex = 0; // 找不到時退回第一個選項。
+        c.SelectedIndex = 0;
     }
 
-    // ───────── Color button ─────────
-    /// <summary>Button that can be "locked": it ignores clicks but keeps its readable colors.</summary>
-    private class LockableButton : Button
+    // ───────── Auto-save wiring ─────────
+    private void WireAutoSave()
     {
-        [Browsable(false)]
-        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
-        public bool Locked { get; set; }
+        EventHandler save = (_, _) => SaveFromUi();
 
-        protected override void OnClick(EventArgs e)
+        // General
+        _cboModule.SelectedIndexChanged += save;
+        _cboTheme.SelectedIndexChanged += save;
+        _cboGraphStyle.SelectedIndexChanged += save;
+        _numRefresh.ValueChanged += save;
+        _chkStartup.CheckedChanged += save;
+
+        // Hardware
+        _chkCpuUsage.CheckedChanged += save;
+        _chkGpuUsage.CheckedChanged += save;
+        _chkCpuTemp.CheckedChanged += save;
+        _chkGpuTemp.CheckedChanged += save;
+        _chkGraphs.CheckedChanged += save;
+        _btnText.ColorChanged += save;
+        _btnGraphCpu.ColorChanged += save;
+        _btnGraphGpu.ColorChanged += save;
+        _btnWarning.ColorChanged += save;
+        _numWarnCpu.ValueChanged += save;
+        _numWarnGpu.ValueChanged += save;
+
+        // Lava lamp
+        _cboColorSrc.SelectedIndexChanged += (_, _) =>
         {
-            if (Locked) return;
-            base.OnClick(e);
+            if (_loading) return;
+            UpdateColorRangeBounds(clampCurrentValues: true);
+            SaveFromUi();
+        };
+        _numColorMin.ValueChanged += (_, _) =>
+        {
+            if (_loading) return;
+            if (_numColorMin.Value >= _numColorMax.Value)
+                _numColorMax.Value = Math.Min(_numColorMax.Maximum, _numColorMin.Value + 1);
+            SaveFromUi();
+        };
+        _numColorMax.ValueChanged += (_, _) =>
+        {
+            if (_loading) return;
+            if (_numColorMax.Value <= _numColorMin.Value)
+                _numColorMin.Value = Math.Max(_numColorMin.Minimum, _numColorMax.Value - 1);
+            SaveFromUi();
+        };
+        _colorBar.SelectionChanged += (_, _) => UpdateStopButtons();
+        _colorBar.StopsChanged += (_, _) =>
+        {
+            UpdateStopButtons();
+            SaveFromUi();
+        };
+        _trkSpread.ValueChanged += save;
+
+        EventHandler updateTimeSpread = (_, _) =>
+        {
+            _timeSpreadChart.SetParameters((double)_numChangeMean.Value, (double)_numChangeAlpha.Value, (double)_numChangeBeta.Value);
+            SaveFromUi();
+        };
+        _numChangeMean.ValueChanged += updateTimeSpread;
+        _numChangeAlpha.ValueChanged += updateTimeSpread;
+        _numChangeBeta.ValueChanged += updateTimeSpread;
+
+        _cboMotion.SelectedIndexChanged += save;
+        _chkFollowMusic.CheckedChanged += save;
+        _chkRamSize.CheckedChanged += save;
+        _trkBubbleScale.ValueChanged += save;
+        _trkIntensity.ValueChanged += save;
+        _numFps.ValueChanged += save;
+
+        // Media & Image
+        _chkMediaCover.CheckedChanged += save;
+        _chkMediaButtons.CheckedChanged += save;
+        _chkMediaLampBg.CheckedChanged += save;
+        _trkMediaOpacity.ValueChanged += save;
+        _numScrollSpeed.ValueChanged += save;
+        _numScrollPause.ValueChanged += save;
+        _cboFit.SelectedIndexChanged += save;
+    }
+
+    private void UpdateColorRangeBounds(bool clampCurrentValues)
+    {
+        var src = Selected<LavaColorSource>(_cboColorSrc);
+        bool isTemp = src is LavaColorSource.MaxTemp or LavaColorSource.CpuTemp or LavaColorSource.GpuTemp;
+        decimal minBound = isTemp ? -20m : 0m;
+        decimal maxBound = isTemp ? 150m : 100m;
+
+        _lblColorUnit.Text = isTemp ? "°C (min < max)" : "% (min < max)";
+
+        if (clampCurrentValues)
+        {
+            bool prevLoading = _loading;
+            _loading = true;
+            try
+            {
+                decimal curMin = Math.Clamp(_numColorMin.Value, minBound, maxBound);
+                decimal curMax = Math.Clamp(_numColorMax.Value, minBound, maxBound);
+                if (curMin >= curMax)
+                {
+                    curMin = isTemp ? 35m : 0m;
+                    curMax = isTemp ? 90m : 100m;
+                }
+                _numColorMin.Minimum = minBound;
+                _numColorMin.Maximum = maxBound;
+                _numColorMax.Minimum = minBound;
+                _numColorMax.Maximum = maxBound;
+                _numColorMin.Value = curMin;
+                _numColorMax.Value = curMax;
+            }
+            finally
+            {
+                _loading = prevLoading;
+            }
+        }
+        else
+        {
+            _numColorMin.Minimum = minBound;
+            _numColorMin.Maximum = maxBound;
+            _numColorMax.Minimum = minBound;
+            _numColorMax.Maximum = maxBound;
         }
     }
 
-    private sealed class ColorButton : LockableButton
+    private void UpdateStopButtons()
     {
-        private readonly bool _allowNull; // 是否允許色彩值為 null（使用預設）。
-        private Color? _value; // 實際儲存的色彩值。
+        _btnRemoveStop.Enabled = _colorBar.CanRemove;
+    }
 
-        public ColorButton(Color glass, bool allowNull = false)
+    private void PickSelectedStopColor()
+    {
+        var current = ParseHex(_colorBar.SelectedColorHex, Color.White);
+        using var dlg = new ColorDialog { FullOpen = true, Color = current };
+        if (dlg.ShowDialog(this) == DialogResult.OK)
         {
-            _allowNull = allowNull; // 記錄是否允許清除色彩。
-            FlatStyle = FlatStyle.Flat; // 使用 Flat 外觀。
-            UseVisualStyleBackColor = false; // 不使用系統預設背景覆蓋色彩。
-            FlatAppearance.BorderColor = Color.FromArgb(150, 150, 155); // 設定淺灰邊框。
-            Width = 90; Height = 26; // 設定色彩按鈕固定寬高。
-            Margin = new Padding(0, 1, 6, 1); // 設定與其他控制項的間距。
-            Sync(); // 初始化按鈕文字與背景。
-        }
-
-        // Not a designer-editable property: keeps the WinForms designer from serializing it (WFO1000).
-        [Browsable(false)]
-        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
-        public Color? Value
-        {
-            get => _value; // 傳回目前色彩。
-            set { _value = _allowNull ? value : (value ?? Color.White); Sync(); } // 不允許 null 時改用白色，然後同步顯示。
-        }
-
-        [Browsable(false)]
-        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
-        public string? Hex => _value is Color c ? $"#{c.R:X2}{c.G:X2}{c.B:X2}" : null; // 色彩存在時輸出 #RRGGBB 格式。
-
-        public void SetHex(string? hex)
-        {
-            try { Value = string.IsNullOrWhiteSpace(hex) ? null : ColorTranslator.FromHtml(hex); } // 空字串視為預設；否則解析 HTML 色彩。
-            catch (Exception ex) when (ex is ArgumentException or FormatException) { Value = null; } // 格式無效時清除為預設色彩。
-        }
-
-        protected override void OnClick(EventArgs e)
-        {
-            if (Locked) return; // 鎖定時忽略點擊。
-            using var dlg = new ColorDialog { FullOpen = true, Color = _value ?? Color.White }; // 開啟完整色彩選擇器，以目前色彩為初值。
-            if (dlg.ShowDialog(FindForm()) == DialogResult.OK) Value = dlg.Color; // 使用者確認後更新色彩。
-            base.OnClick(e); // 保留基底 Button 的點擊處理。
-        }
-
-        private void Sync()
-        {
-            if (_value is Color c)
-            {
-                BackColor = c; // 按鈕背景設為選取色彩。
-                ForeColor = (0.299 * c.R + 0.587 * c.G + 0.114 * c.B) > 140 ? Color.Black : Color.White; // 亮色背景用黑字，暗色背景用白字。
-                Text = Hex; // 按鈕文字顯示十六進位色碼。
-            }
-            else
-            {
-                BackColor = InputBack; // null 時恢復深色輸入背景。
-                ForeColor = Color.Silver; // null 時使用銀灰文字。
-                Text = "Default"; // 顯示 Default 表示使用預設色彩。
-            }
+            _colorBar.SetSelectedColor(dlg.Color);
         }
     }
 
@@ -506,130 +766,680 @@ public sealed class SettingsForm : Form
     {
         using var dlg = new OpenFileDialog
         {
-            Title = "Choose image or GIF", // 對話框標題。
-            Filter = "Images (*.gif;*.png;*.jpg;*.jpeg)|*.gif;*.png;*.jpg;*.jpeg|All files (*.*)|*.*" // 限制可選檔案類型並提供全部檔案選項。
+            Title = "Choose image or GIF",
+            Filter = "Images (*.gif;*.png;*.jpg;*.jpeg)|*.gif;*.png;*.jpg;*.jpeg|All files (*.*)|*.*"
         };
-        if (dlg.ShowDialog(this) == DialogResult.OK) SetImagePath(dlg.FileName); // 使用者確認選取後記錄檔案完整路徑。
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+
+        if (!File.Exists(dlg.FileName))
+        {
+            MessageBox.Show(this, "The selected image file no longer exists.", "WinTaskStat",
+                            MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+
+        string imported;
+        try { imported = _service.ImportImage(dlg.FileName); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            MessageBox.Show(this, $"Could not copy the image:\n{ex.Message}", "WinTaskStat",
+                            MessageBoxButtons.OK, MessageBoxIcon.Error);
+            return;
+        }
+
+        SetImagePath(imported);
+        SaveFromUi();
     }
 
     private void SetImagePath(string? path)
     {
-        _imagePath = path; // 更新表單內保存的圖片路徑。
-        _lblImage.Text = string.IsNullOrEmpty(path) ? "(none)" : path; // 無路徑時顯示 (none)，否則顯示完整路徑。
+        _imagePath = path;
+        _lblImage.Text = string.IsNullOrEmpty(path) ? "(none)" : Path.GetFileName(path);
     }
 
     // ───────── Settings <-> UI ─────────
     private void LoadToUi(UserSettings s)
     {
-        Select(_cboModule, s.RightFrameModule); // 載入右側模組選擇。
+        _loading = true;
+        try
+        {
+            // General
+            Select(_cboModule, s.RightFrameModule);
+            Select(_cboTheme, s.ThemeStyle);
+            Select(_cboGraphStyle, s.GraphStyle);
+            _numRefresh.Value = ClampDec(s.RefreshMs, _numRefresh);
+            _chkStartup.Checked = s.StartWithWindows;
 
-        _chkCpuUsage.Checked = s.ShowUsage.Cpu; // 載入 CPU 使用率顯示設定。
-        _chkGpuUsage.Checked = s.ShowUsage.Gpu; // 載入 GPU 使用率顯示設定。
-        _chkCpuTemp.Checked = s.ShowTemp.Cpu; // 載入 CPU 溫度顯示設定。
-        _chkGpuTemp.Checked = s.ShowTemp.Gpu; // 載入 GPU 溫度顯示設定。
-        _chkGraphs.Checked = s.ShowMiniGraphs; // 載入迷你圖表顯示設定。
+            // Hardware
+            _chkCpuUsage.Checked = s.ShowUsage.Cpu;
+            _chkGpuUsage.Checked = s.ShowUsage.Gpu;
+            _chkCpuTemp.Checked = s.ShowTemp.Cpu;
+            _chkGpuTemp.Checked = s.ShowTemp.Gpu;
+            _chkGraphs.Checked = s.ShowMiniGraphs;
+            _btnText.SetHex(s.Colors.Text);
+            _btnGraphCpu.SetHex(s.Colors.GraphCpu);
+            _btnGraphGpu.SetHex(s.Colors.GraphGpu);
+            _btnWarning.SetHex(s.Colors.Warning);
+            _numWarnCpu.Value = ClampDec(s.WarningTempC.Cpu, _numWarnCpu);
+            _numWarnGpu.Value = ClampDec(s.WarningTempC.Gpu, _numWarnGpu);
 
-        _btnText.SetHex(s.Colors.Text); // 載入文字色彩；支援 null 表示使用預設。
-        _btnGraphCpu.SetHex(s.Colors.GraphCpu); // 載入 CPU 圖表色彩。
-        _btnGraphGpu.SetHex(s.Colors.GraphGpu); // 載入 GPU 圖表色彩。
-        _btnWarning.SetHex(s.Colors.Warning); // 載入警告色彩。
+            // Lava lamp
+            Select(_cboColorSrc, s.LavaColorSource);
+            UpdateColorRangeBounds(clampCurrentValues: false);
+            _numColorMin.Value = ClampDec((decimal)s.LavaColorMin, _numColorMin);
+            _numColorMax.Value = ClampDec((decimal)s.LavaColorMax, _numColorMax);
+            _colorBar.SetStops(s.LavaColorStops);
+            UpdateStopButtons();
 
-        _numWarnCpu.Value = Math.Clamp(s.WarningTempC.Cpu, (int)_numWarnCpu.Minimum, (int)_numWarnCpu.Maximum); // 載入並限制 CPU 警告溫度。
-        _numWarnGpu.Value = Math.Clamp(s.WarningTempC.Gpu, (int)_numWarnGpu.Minimum, (int)_numWarnGpu.Maximum); // 載入並限制 GPU 警告溫度。
-        _numRefresh.Value = Math.Clamp(s.RefreshMs, (int)_numRefresh.Minimum, (int)_numRefresh.Maximum); // 載入並限制重新整理間隔。
-        _chkStartup.Checked = s.StartWithWindows; // 載入開機啟動設定。
+            _trkSpread.Value = Math.Clamp((int)Math.Round(s.LavaSizeSpread * 100), _trkSpread.Minimum, _trkSpread.Maximum);
+            _lblSpread.Text = $"{_trkSpread.Value}%";
 
-        Select(_cboMotion, s.LavaLamp.MotionSource); // 載入 Lava lamp 動畫來源。
-        Select(_cboColorSrc, s.LavaColorSource); // 載入 Lava lamp 色彩來源。
-        _btnCold.SetHex(s.LavaColorStops[0].Color); // 載入漸層第一個冷色停止點。
-        _btnHot.SetHex(s.LavaColorStops[^1].Color); // 載入漸層最後一個熱色停止點。
-        _chkRamSize.Checked = s.LavaLamp.UseRamForBlobSize; // 載入 RAM 控制氣泡大小設定。
-        _trkIntensity.Value = Math.Clamp((int)Math.Round(s.LavaLamp.Intensity * 100), 0, 200); // 倍率乘以 100 後載入滑桿。
-        _lblIntensity.Text = (_trkIntensity.Value / 100.0).ToString("0.00"); // 顯示兩位小數的強度倍率。
-        _numFps.Value = Math.Clamp(s.LavaLamp.Fps, (int)_numFps.Minimum, (int)_numFps.Maximum); // 載入並限制 Lava lamp FPS。
+            _numChangeMean.Value = ClampDec((decimal)s.LavaChangeMeanSeconds, _numChangeMean);
+            _numChangeAlpha.Value = ClampDec((decimal)s.LavaChangeAlpha, _numChangeAlpha);
+            _numChangeBeta.Value = ClampDec((decimal)s.LavaChangeBeta, _numChangeBeta);
+            _timeSpreadChart.SetParameters(s.LavaChangeMeanSeconds, s.LavaChangeAlpha, s.LavaChangeBeta);
 
-        SetImagePath(s.ImageGif.FilePath); // 載入圖片/GIF 路徑。
-        Select(_cboFit, s.ImageGif.FitMode); // 載入圖片縮放模式。
+            Select(_cboMotion, s.LavaLamp.MotionSource);
+            _chkFollowMusic.Checked = s.LavaFollowMusic;
+            _chkRamSize.Checked = s.LavaLamp.UseRamForBlobSize;
+            _trkBubbleScale.Value = Math.Clamp((int)Math.Round(s.LavaBubbleScale * 100), _trkBubbleScale.Minimum, _trkBubbleScale.Maximum);
+            _lblBubbleScale.Text = $"{_trkBubbleScale.Value}%";
+            _trkIntensity.Value = Math.Clamp((int)Math.Round(s.LavaLamp.Intensity * 100), _trkIntensity.Minimum, _trkIntensity.Maximum);
+            _lblIntensity.Text = (_trkIntensity.Value / 100.0).ToString("0.00");
+            _numFps.Value = ClampDec(s.LavaLamp.Fps, _numFps);
 
-        UpdateEnabledState(); // 根據模組選擇設定 Lava lamp 與圖片控制項的啟停狀態。
+            // Media & Image
+            _chkMediaCover.Checked = s.MediaShowCover;
+            _chkMediaButtons.Checked = s.MediaShowButtons;
+            _chkMediaLampBg.Checked = s.MediaLampBackground;
+            _trkMediaOpacity.Value = Math.Clamp((int)Math.Round(s.MediaLampOpacity * 100), _trkMediaOpacity.Minimum, _trkMediaOpacity.Maximum);
+            _lblMediaOpacity.Text = $"{_trkMediaOpacity.Value}%";
+            _numScrollSpeed.Value = ClampDec((decimal)s.MediaTitleScrollSpeed, _numScrollSpeed);
+            _numScrollPause.Value = ClampDec((decimal)s.MediaTitleScrollPauseSeconds, _numScrollPause);
+
+            SetImagePath(s.ImageGif.FilePath);
+            Select(_cboFit, s.ImageGif.FitMode);
+        }
+        finally
+        {
+            _loading = false;
+        }
     }
 
-    // Starts from the current settings so fields this form doesn't show (theme, media, middle color stops...) are kept.
-    private UserSettings ReadFromUi() => _service.Current with // 從目前設定複製物件，只覆寫本表單可修改的欄位。
+    private UserSettings ReadFromUi() => _service.Current with
     {
-        RightFrameModule = Selected<RightModule>(_cboModule), // 讀取右側模組選擇。
-        ShowUsage = new CpuGpu<bool>(_chkCpuUsage.Checked, _chkGpuUsage.Checked), // 讀取 CPU/GPU 使用率勾選值。
-        ShowTemp = new CpuGpu<bool>(_chkCpuTemp.Checked, _chkGpuTemp.Checked), // 讀取 CPU/GPU 溫度勾選值。
-        ShowMiniGraphs = _chkGraphs.Checked, // 讀取迷你圖表勾選值。
+        RightFrameModule = Selected<RightModule>(_cboModule),
+        ThemeStyle = Selected<ThemeStyle>(_cboTheme),
+        GraphStyle = Selected<GraphStyle>(_cboGraphStyle),
+        ShowUsage = new CpuGpu<bool>(_chkCpuUsage.Checked, _chkGpuUsage.Checked),
+        ShowTemp = new CpuGpu<bool>(_chkCpuTemp.Checked, _chkGpuTemp.Checked),
+        WarningTempC = new CpuGpu<int>((int)_numWarnCpu.Value, (int)_numWarnGpu.Value),
+        ShowMiniGraphs = _chkGraphs.Checked,
+        RefreshMs = (int)_numRefresh.Value,
+        StartWithWindows = _chkStartup.Checked,
         Colors = new ColorSettings(
-            Text: _btnText.Hex, // 讀取文字色彩十六進位字串。
-            GraphCpu: _btnGraphCpu.Hex, // 讀取 CPU 圖表色彩。
-            GraphGpu: _btnGraphGpu.Hex, // 讀取 GPU 圖表色彩。
-            Warning: _btnWarning.Hex ?? "#DC2626"), // 讀取警告色彩；缺少時使用預設紅色。
-        WarningTempC = new CpuGpu<int>((int)_numWarnCpu.Value, (int)_numWarnGpu.Value), // 讀取兩個警告溫度。
-        RefreshMs = (int)_numRefresh.Value, // 讀取重新整理間隔。
-        StartWithWindows = _chkStartup.Checked, // 讀取開機啟動選項。
+            Text: _btnText.Hex,
+            GraphCpu: _btnGraphCpu.Hex,
+            GraphGpu: _btnGraphGpu.Hex,
+            Warning: _btnWarning.Hex ?? "#DC2626"),
         LavaLamp = new LavaLampSettings(
-            MotionSource: Selected<MotionSource>(_cboMotion), // 讀取動畫來源。
-            UseRamForBlobSize: _chkRamSize.Checked, // 讀取 RAM 控制氣泡大小選項。
-            Intensity: _trkIntensity.Value / 100.0, // 將滑桿整數值轉成倍率。
-            Fps: (int)_numFps.Value), // 讀取 Lava lamp FPS。
-        LavaColorSource = Selected<LavaColorSource>(_cboColorSrc), // 讀取色彩來源。
-        LavaColorStops = WithEndColors(_service.Current.LavaColorStops,
-                                       _btnCold.Hex ?? "#7FD4FF", _btnHot.Hex ?? "#FF5A2A"), // 保留中間停止點，只替換冷熱兩端色彩。
+            MotionSource: Selected<MotionSource>(_cboMotion),
+            UseRamForBlobSize: _chkRamSize.Checked,
+            Intensity: _trkIntensity.Value / 100.0,
+            Fps: (int)_numFps.Value),
+        LavaColorSource = Selected<LavaColorSource>(_cboColorSrc),
+        LavaColorMin = (double)_numColorMin.Value,
+        LavaColorMax = (double)_numColorMax.Value,
+        LavaColorStops = _colorBar.GetStops(),
+        LavaSizeSpread = _trkSpread.Value / 100.0,
+        LavaChangeMeanSeconds = (double)_numChangeMean.Value,
+        LavaChangeAlpha = (double)_numChangeAlpha.Value,
+        LavaChangeBeta = (double)_numChangeBeta.Value,
+        LavaBubbleScale = _trkBubbleScale.Value / 100.0,
+        LavaFollowMusic = _chkFollowMusic.Checked,
+        MediaShowCover = _chkMediaCover.Checked,
+        MediaLampBackground = _chkMediaLampBg.Checked,
+        MediaLampOpacity = _trkMediaOpacity.Value / 100.0,
+        MediaTitleScrollSpeed = (double)_numScrollSpeed.Value,
+        MediaTitleScrollPauseSeconds = (double)_numScrollPause.Value,
+        MediaShowButtons = _chkMediaButtons.Checked,
         ImageGif = new ImageGifSettings(
-            FilePath: _imagePath, // 讀取圖片或 GIF 路徑。
-            FitMode: Selected<ImageFitMode>(_cboFit)) // 讀取圖片縮放模式。
+            FilePath: _imagePath,
+            FitMode: Selected<ImageFitMode>(_cboFit))
     };
 
-    /// <summary>Cold/Hot buttons edit the first and last gradient stop; any stops in between are kept.</summary>
-    private static IReadOnlyList<LavaColorStop> WithEndColors(IReadOnlyList<LavaColorStop> stops, string cold, string hot)
+    private void SaveFromUi()
     {
-        if (stops.Count < 2) return [new(0.0, cold), new(1.0, hot)]; // 偏少於兩個停止點時直接建立冷色在 0、熱色在 1 的漸層。
-        var copy = stops.ToArray(); //複製停止點陣列，避免直接修改目前設定物件。
-        copy[0] = copy[0] with { Color = cold }; // 只替換第一個停止點的色彩。
-        copy[^1] = copy[^1] with { Color = hot }; // 只替換最後一個停止點的色彩。
-        return copy; // 傳回保留中間停止點的完整漸層。
-    }
+        if (_loading) return;
 
-    private void UpdateEnabledState()
-    {
-        var module = Selected<RightModule>(_cboModule); //讀取目前選中的右側模組。
-        foreach (var c in _lavaControls) c.Enabled = module == RightModule.LavaLamp; // 只有 Lava lamp 模組選中時啟用相關列。
-        foreach (var c in _imageControls) c.Enabled = module == RightModule.ImageGif; // 只有圖片/GIF 模組選中時啟用相關列。
-    }
-
-    // ───────── Save ─────────
-    private void OnSave(object? sender, EventArgs e)
-    {
-        var s = ReadFromUi();   // 從介面讀取不可變設定物件；後續修改會以 with 建立新物件。
-
-        if (!string.IsNullOrEmpty(s.ImageGif.FilePath)) // 只有設定了圖片/GIF 路徑才進行檔案驗證。
-        {
-            if (!File.Exists(s.ImageGif.FilePath)) // 檔案已不存在時顯示警告並停止儲存。
-            {
-                MessageBox.Show(this, "The selected image file no longer exists.", "WinTaskStat",
-                                MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                return; // 不關閉視窗，讓使用者重新選擇或清除。
-            }
-            try { s = s with { ImageGif = s.ImageGif with { FilePath = _service.ImportImage(s.ImageGif.FilePath) } }; } // 嘗試將圖片複製到應用程式管理的位置。
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                MessageBox.Show(this, $"Could not copy the image:\n{ex.Message}", "WinTaskStat",
-                                MessageBoxButtons.OK, MessageBoxIcon.Error);
-                return; // 匯入失敗時不儲存設定。
-            }
-        }
-
-        try { _service.Save(s); } // 呼叫設定服務儲存並套用設定。
+        var s = ReadFromUi();
+        try { _service.Save(s); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             MessageBox.Show(this, $"Could not save settings:\n{ex.Message}", "WinTaskStat",
                             MessageBoxButtons.OK, MessageBoxIcon.Error);
-            return; // 儲存失敗時保留視窗供使用者處理。
+            LoadToUi(_service.Current);
+        }
+    }
+
+    private static decimal ClampDec(decimal value, NumericUpDown control) =>
+        Math.Clamp(value, control.Minimum, control.Maximum);
+
+    private static Color ParseHex(string? hex, Color fallback)
+    {
+        try { return string.IsNullOrWhiteSpace(hex) ? fallback : ColorTranslator.FromHtml(hex); }
+        catch { return fallback; }
+    }
+
+    private static string ToHex(Color c) => $"#{c.R:X2}{c.G:X2}{c.B:X2}";
+
+    private static GraphicsPath RoundedRect(RectangleF r, float radius)
+    {
+        float d = radius * 2f;
+        var path = new GraphicsPath();
+        path.AddArc(r.X, r.Y, d, d, 180, 90);
+        path.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+        path.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+        path.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+        path.CloseFigure();
+        return path;
+    }
+
+    // ───────── Custom controls ─────────
+    private sealed class NavButton : Control
+    {
+        private bool _selected;
+        private bool _hovered;
+
+        public NavButton(string text)
+        {
+            Text = text;
+            DoubleBuffered = true;
+            Cursor = Cursors.Hand;
+            Font = new Font("Segoe UI", 9.5f);
+            ForeColor = TextPrimary;
+            BackColor = SidebarBack;
         }
 
-        DialogResult = DialogResult.OK; // 儲存成功後將對話框結果設為 OK。
-        Close(); // 關閉設定視窗。
+        [Browsable(false)]
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+        public bool Selected
+        {
+            get => _selected;
+            set { if (_selected != value) { _selected = value; Invalidate(); } }
+        }
+
+        protected override void OnMouseEnter(EventArgs e) { _hovered = true; Invalidate(); base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e) { _hovered = false; Invalidate(); base.OnMouseLeave(e); }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.Clear(SidebarBack);
+
+            if (_selected || _hovered)
+            {
+                var bg = _selected ? Color.FromArgb(48, 48, 54) : Color.FromArgb(38, 38, 43);
+                using var path = RoundedRect(new RectangleF(0, 1, Width - 1, Height - 2), 6);
+                using var brush = new SolidBrush(bg);
+                g.FillPath(brush, path);
+            }
+
+            if (_selected)
+            {
+                using var pill = RoundedRect(new RectangleF(2, 9, 3.5f, Height - 18), 1.75f);
+                using var brush = new SolidBrush(Accent);
+                g.FillPath(brush, pill);
+            }
+
+            TextRenderer.DrawText(g, Text, Font, new Rectangle(16, 0, Width - 20, Height),
+                _selected ? TextPrimary : Color.FromArgb(220, 220, 226),
+                TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis);
+        }
+    }
+
+    private sealed class RoundedCard : Panel
+    {
+        public RoundedCard()
+        {
+            DoubleBuffered = true;
+            BackColor = ContentBack;
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            var rect = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
+            using var path = RoundedRect(rect, 8f);
+            using var fill = new SolidBrush(CardBack);
+            using var pen = new Pen(CardBorder, 1f);
+            g.FillPath(fill, path);
+            g.DrawPath(pen, path);
+        }
+    }
+
+    private sealed class RoundedButton : Button
+    {
+        private bool _hovered;
+
+        public RoundedButton()
+        {
+            DoubleBuffered = true;
+            FlatStyle = FlatStyle.Flat;
+            FlatAppearance.BorderSize = 0;
+            Cursor = Cursors.Hand;
+            Font = new Font("Segoe UI", 9f);
+            ForeColor = TextPrimary;
+            BackColor = CardBack;
+        }
+
+        protected override void OnMouseEnter(EventArgs e) { _hovered = true; Invalidate(); base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e) { _hovered = false; Invalidate(); base.OnMouseLeave(e); }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.Clear(Parent?.BackColor ?? CardBack);
+
+            var fillCol = !Enabled
+                ? Color.FromArgb(44, 44, 48)
+                : (_hovered ? Color.FromArgb(64, 64, 70) : InputBack);
+            var borderCol = !Enabled ? Color.FromArgb(60, 60, 66) : InputBorder;
+
+            using var path = RoundedRect(new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f), 5f);
+            using var fill = new SolidBrush(fillCol);
+            using var pen = new Pen(borderCol, 1f);
+            g.FillPath(fill, path);
+            g.DrawPath(pen, path);
+
+            TextRenderer.DrawText(g, Text, Font, ClientRectangle,
+                Enabled ? TextPrimary : TextDisabled,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+        }
+    }
+
+    private sealed class ColorButton : Button
+    {
+        private readonly bool _allowNull;
+        private Color? _value;
+
+        public ColorButton(bool allowNull = false)
+        {
+            _allowNull = allowNull;
+            FlatStyle = FlatStyle.Flat;
+            UseVisualStyleBackColor = false;
+            FlatAppearance.BorderColor = InputBorder;
+            Width = 88;
+            Height = 26;
+            Margin = new Padding(0, 2, 8, 2);
+            Cursor = Cursors.Hand;
+            Sync();
+        }
+
+        public event EventHandler? ColorChanged;
+
+        [Browsable(false)]
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+        public Color? Value
+        {
+            get => _value;
+            set { _value = _allowNull ? value : (value ?? Color.White); Sync(); }
+        }
+
+        [Browsable(false)]
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+        public string? Hex => _value is Color c ? ToHex(c) : null;
+
+        public void SetHex(string? hex)
+        {
+            try { Value = string.IsNullOrWhiteSpace(hex) ? null : ColorTranslator.FromHtml(hex); }
+            catch (Exception ex) when (ex is ArgumentException or FormatException) { Value = null; }
+        }
+
+        protected override void OnClick(EventArgs e)
+        {
+            using var dlg = new ColorDialog { FullOpen = true, Color = _value ?? Color.White };
+            if (dlg.ShowDialog(FindForm()) == DialogResult.OK)
+            {
+                Value = dlg.Color;
+                ColorChanged?.Invoke(this, EventArgs.Empty);
+            }
+            base.OnClick(e);
+        }
+
+        private void Sync()
+        {
+            if (_value is Color c)
+            {
+                BackColor = c;
+                ForeColor = (0.299 * c.R + 0.587 * c.G + 0.114 * c.B) > 140 ? Color.Black : Color.White;
+                Text = Hex;
+            }
+            else
+            {
+                BackColor = InputBack;
+                ForeColor = TextMuted;
+                Text = "Default";
+            }
+        }
+    }
+
+    /// <summary>Interactive gradient color-stop bar: drag handles to move, click bar to add (up to 8), right-click handle to remove.</summary>
+    private sealed class ColorBarEditor : Control
+    {
+        private const int MaxStops = 8;
+        private const int PadX = 8;
+        private const int HandleW = 10;
+
+        private readonly List<(double Pos, Color Col)> _stops =
+        [
+            (0.0, Color.FromArgb(0x7F, 0xD4, 0xFF)),
+            (1.0, Color.FromArgb(0xFF, 0x5A, 0x2A))
+        ];
+        private int _selected;
+        private bool _dragging;
+
+        public event EventHandler? SelectionChanged;
+        public event EventHandler? StopsChanged;
+
+        public ColorBarEditor()
+        {
+            DoubleBuffered = true;
+            BackColor = CardBack;
+            Cursor = Cursors.Hand;
+        }
+
+        public bool CanRemove => _stops.Count > 2;
+        public string SelectedColorHex => ToHex(_stops[Math.Clamp(_selected, 0, _stops.Count - 1)].Col);
+
+        public void SetStops(IReadOnlyList<LavaColorStop> stops)
+        {
+            _stops.Clear();
+            foreach (var st in stops.OrderBy(s => s.Position).Take(MaxStops))
+                _stops.Add((Math.Clamp(st.Position, 0.0, 1.0), ParseHex(st.Color, Color.White)));
+
+            if (_stops.Count < 2)
+            {
+                _stops.Clear();
+                _stops.Add((0.0, Color.FromArgb(0x7F, 0xD4, 0xFF)));
+                _stops.Add((1.0, Color.FromArgb(0xFF, 0x5A, 0x2A)));
+            }
+            _selected = Math.Clamp(_selected, 0, _stops.Count - 1);
+            Invalidate();
+            SelectionChanged?.Invoke(this, EventArgs.Empty);
+        }
+
+        public IReadOnlyList<LavaColorStop> GetStops() =>
+            _stops.OrderBy(s => s.Pos).Select(s => new LavaColorStop(Math.Round(s.Pos, 4), ToHex(s.Col))).ToArray();
+
+        public void SetSelectedColor(Color color)
+        {
+            if (_selected < 0 || _selected >= _stops.Count) return;
+            _stops[_selected] = (_stops[_selected].Pos, color);
+            Invalidate();
+            StopsChanged?.Invoke(this, EventArgs.Empty);
+        }
+
+        public void RemoveSelected()
+        {
+            if (!CanRemove || _selected < 0 || _selected >= _stops.Count) return;
+            _stops.RemoveAt(_selected);
+            _selected = Math.Clamp(_selected, 0, _stops.Count - 1);
+            Invalidate();
+            SelectionChanged?.Invoke(this, EventArgs.Empty);
+            StopsChanged?.Invoke(this, EventArgs.Empty);
+        }
+
+        private Rectangle BarRect => new(PadX, 7, Math.Max(10, Width - PadX * 2), Height - 14);
+
+        private float PosToX(double pos) => BarRect.Left + (float)(Math.Clamp(pos, 0.0, 1.0) * BarRect.Width);
+
+        private double XToPos(int x) => Math.Clamp((x - BarRect.Left) / (double)BarRect.Width, 0.0, 1.0);
+
+        private int HitTestHandle(int x)
+        {
+            int best = -1;
+            float bestDist = HandleW + 4;
+            for (int i = 0; i < _stops.Count; i++)
+            {
+                float d = Math.Abs(x - PosToX(_stops[i].Pos));
+                if (d <= bestDist) { bestDist = d; best = i; }
+            }
+            return best;
+        }
+
+        private Color SampleAt(double pos)
+        {
+            var ordered = _stops.OrderBy(s => s.Pos).ToArray();
+            if (pos <= ordered[0].Pos) return ordered[0].Col;
+            for (int i = 1; i < ordered.Length; i++)
+            {
+                var a = ordered[i - 1];
+                var b = ordered[i];
+                if (pos > b.Pos) continue;
+                double f = b.Pos == a.Pos ? 1.0 : (pos - a.Pos) / (b.Pos - a.Pos);
+                return Color.FromArgb(
+                    (int)(a.Col.R + (b.Col.R - a.Col.R) * f),
+                    (int)(a.Col.G + (b.Col.G - a.Col.G) * f),
+                    (int)(a.Col.B + (b.Col.B - a.Col.B) * f));
+            }
+            return ordered[^1].Col;
+        }
+
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            base.OnMouseDown(e);
+            int hit = HitTestHandle(e.X);
+
+            if (e.Button == MouseButtons.Right)
+            {
+                if (hit >= 0 && CanRemove)
+                {
+                    _selected = hit;
+                    RemoveSelected();
+                }
+                return;
+            }
+
+            if (e.Button != MouseButtons.Left) return;
+
+            if (hit >= 0)
+            {
+                _selected = hit;
+                _dragging = true;
+                Invalidate();
+                SelectionChanged?.Invoke(this, EventArgs.Empty);
+            }
+            else if (_stops.Count < MaxStops)
+            {
+                double pos = XToPos(e.X);
+                var col = SampleAt(pos);
+                _stops.Add((pos, col));
+                _selected = _stops.Count - 1;
+                _dragging = true;
+                Invalidate();
+                SelectionChanged?.Invoke(this, EventArgs.Empty);
+                StopsChanged?.Invoke(this, EventArgs.Empty);
+            }
+        }
+
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            base.OnMouseMove(e);
+            if (!_dragging || _selected < 0 || _selected >= _stops.Count) return;
+            _stops[_selected] = (XToPos(e.X), _stops[_selected].Col);
+            Invalidate();
+        }
+
+        protected override void OnMouseUp(MouseEventArgs e)
+        {
+            base.OnMouseUp(e);
+            if (!_dragging) return;
+            _dragging = false;
+
+            // Keep stops ordered while preserving selection on the moved stop.
+            var moved = _stops[_selected];
+            _stops.Sort((a, b) => a.Pos.CompareTo(b.Pos));
+            _selected = _stops.IndexOf(moved);
+            Invalidate();
+            SelectionChanged?.Invoke(this, EventArgs.Empty);
+            StopsChanged?.Invoke(this, EventArgs.Empty);
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.Clear(CardBack);
+
+            var bar = BarRect;
+            var ordered = _stops.OrderBy(s => s.Pos).ToArray();
+
+            // Paint horizontal gradient strip pixel-by-pixel via segments so duplicate positions (hard stops) render accurately.
+            using (var clip = RoundedRect(bar, 3f))
+            {
+                g.SetClip(clip);
+                for (int px = bar.Left; px < bar.Right; px++)
+                {
+                    double t = (px - bar.Left) / (double)Math.Max(1, bar.Width - 1);
+                    using var pen = new Pen(SampleAt(t));
+                    g.DrawLine(pen, px, bar.Top, px, bar.Bottom);
+                }
+                g.ResetClip();
+            }
+
+            using (var borderPen = new Pen(Color.FromArgb(90, 90, 98), 1f))
+            using (var clip = RoundedRect(bar, 3f))
+                g.DrawPath(borderPen, clip);
+
+            // Draw handles (selected last so it sits on top)
+            for (int i = 0; i < _stops.Count; i++)
+                if (i != _selected) DrawHandle(g, i, selected: false);
+            if (_selected >= 0 && _selected < _stops.Count)
+                DrawHandle(g, _selected, selected: true);
+        }
+
+        private void DrawHandle(Graphics g, int idx, bool selected)
+        {
+            float cx = PosToX(_stops[idx].Pos);
+            var r = new RectangleF(cx - HandleW / 2f, 3f, HandleW, Height - 6f);
+            using var path = RoundedRect(r, 2f);
+            using var fill = new SolidBrush(_stops[idx].Col);
+            g.FillPath(fill, path);
+
+            using var outer = new Pen(selected ? Accent : Color.FromArgb(225, 225, 232), selected ? 2f : 1.3f);
+            g.DrawPath(outer, path);
+        }
+    }
+
+    /// <summary>Live preview of the generalized-normal color transition time distribution (matching LavaColorVariation).</summary>
+    private sealed class TimeSpreadChart : Control
+    {
+        private const double Shortest = 0.2;
+        private double _mean = 0.5;
+        private double _alpha = 1.25;
+        private double _beta = 1.5;
+
+        public TimeSpreadChart()
+        {
+            DoubleBuffered = true;
+            BackColor = CardBack;
+        }
+
+        public void SetParameters(double mean, double alpha, double beta)
+        {
+            _mean = Math.Clamp(mean, 0.2, 5.0);
+            _alpha = Math.Clamp(alpha, 0.05, 5.0);
+            _beta = Math.Clamp(beta, 0.5, 5.0);
+            Invalidate();
+        }
+
+        private double Pdf(double t) => Math.Exp(-Math.Pow(Math.Abs(t - _mean) / _alpha, _beta));
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.Clear(CardBack);
+
+            float padL = 6f, padR = 8f, padT = 16f, padB = 20f;
+            var plot = new RectangleF(padL, padT, Width - padL - padR, Height - padT - padB);
+            if (plot.Width <= 10 || plot.Height <= 10) return;
+
+            double maxT = Math.Max(1.0, Math.Ceiling((_mean + _alpha * 1.6) * 2.0) / 2.0);
+            const int samples = 160;
+            var pts = new PointF[samples + 1];
+            double weightedSum = 0, weightSum = 0;
+
+            for (int i = 0; i <= samples; i++)
+            {
+                double t = maxT * i / samples;
+                double y = Pdf(t);
+                if (t >= Shortest)
+                {
+                    weightedSum += t * y;
+                    weightSum += y;
+                }
+                float px = plot.Left + (float)(t / maxT * plot.Width);
+                float py = plot.Bottom - (float)(y * (plot.Height - 4));
+                pts[i] = new PointF(px, py);
+            }
+
+            double avg = weightSum > 0 ? weightedSum / weightSum : Shortest;
+            float cutX = plot.Left + (float)(Math.Min(Shortest, maxT) / maxT * plot.Width);
+
+            // Fill under curve: muted gray for rejected (< 0.2s), translucent cyan for active (>= 0.2s)
+            using (var areaPath = new GraphicsPath())
+            {
+                areaPath.AddLine(plot.Left, plot.Bottom, pts[0].X, pts[0].Y);
+                areaPath.AddLines(pts);
+                areaPath.AddLine(pts[^1].X, pts[^1].Y, plot.Right, plot.Bottom);
+                areaPath.CloseFigure();
+
+                g.SetClip(new RectangleF(plot.Left, plot.Top, Math.Max(0, cutX - plot.Left), plot.Height + 1));
+                using (var grayFill = new SolidBrush(Color.FromArgb(95, 130, 130, 140)))
+                    g.FillPath(grayFill, areaPath);
+
+                g.SetClip(new RectangleF(cutX, plot.Top, Math.Max(0, plot.Right - cutX), plot.Height + 1));
+                using (var cyanFill = new SolidBrush(Color.FromArgb(65, 91, 194, 248)))
+                    g.FillPath(cyanFill, areaPath);
+
+                g.ResetClip();
+            }
+
+            // Curve stroke: gray left of 0.2s, cyan right of 0.2s
+            g.SetClip(new RectangleF(plot.Left - 1, plot.Top - 2, Math.Max(0, cutX - plot.Left + 1), plot.Height + 4));
+            using (var grayPen = new Pen(Color.FromArgb(150, 150, 160), 1.8f))
+                g.DrawLines(grayPen, pts);
+
+            g.SetClip(new RectangleF(cutX, plot.Top - 2, Math.Max(0, plot.Right - cutX + 2), plot.Height + 4));
+            using (var cyanPen = new Pen(Accent, 2f))
+                g.DrawLines(cyanPen, pts);
+            g.ResetClip();
+
+            // Dashed vertical line at effective average
+            float avgX = plot.Left + (float)(Math.Clamp(avg, 0, maxT) / maxT * plot.Width);
+            using (var dash = new Pen(Color.FromArgb(180, 220, 225, 235), 1f) { DashStyle = DashStyle.Dash })
+                g.DrawLine(dash, avgX, plot.Top + 2, avgX, plot.Bottom);
+
+            // Top-right average label
+            using var smallFont = new Font("Segoe UI", 8.5f);
+            TextRenderer.DrawText(g, $"avg {avg:0.00} s", smallFont,
+                new Rectangle(0, 0, Width - 4, 18), TextPrimary,
+                TextFormatFlags.Right | TextFormatFlags.Top);
+
+            // Bottom axis labels: 0.0, mid, maxT
+            int axisY = (int)plot.Bottom + 3;
+            TextRenderer.DrawText(g, "0.0", smallFont, new Point((int)plot.Left - 2, axisY), TextMuted);
+            TextRenderer.DrawText(g, $"{maxT / 2.0:0.0}", smallFont,
+                new Rectangle((int)(plot.Left + plot.Width / 2f - 24), axisY, 48, 16), TextMuted,
+                TextFormatFlags.HorizontalCenter);
+            TextRenderer.DrawText(g, $"{maxT:0.0}", smallFont,
+                new Rectangle((int)plot.Right - 40, axisY, 42, 16), TextMuted,
+                TextFormatFlags.Right);
+        }
     }
 }
