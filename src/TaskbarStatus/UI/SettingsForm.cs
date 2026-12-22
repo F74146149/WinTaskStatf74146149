@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Drawing.Drawing2D;
+using System.Globalization;
 using System.Runtime.InteropServices;
 using TaskbarStatus.Models;
 using TaskbarStatus.Services;
@@ -43,6 +44,12 @@ public sealed class SettingsForm : Form
 
     // ───────── state ─────────
     private readonly SettingsService _service;
+    private readonly Font _fontBody = new("Segoe UI", 9.5f);
+    private readonly Font _fontTitle = new("Segoe UI Semibold", 18f);
+    private readonly Font _fontSection = new("Segoe UI Semibold", 8.5f);
+    private readonly Font _fontSmall = new("Segoe UI", 8.5f);
+    private readonly Font _fontButton = new("Segoe UI", 9f);
+    private Icon? _windowIcon;
     private string? _imagePath;
     private bool _loading;
 
@@ -52,64 +59,72 @@ public sealed class SettingsForm : Form
     private TableLayoutPanel _currentCardGrid = null!;
 
     // General
-    private ComboBox _cboModule = null!;
-    private ComboBox _cboTheme = null!;
-    private ComboBox _cboGraphStyle = null!;
-    private NumericUpDown _numRefresh = null!;
+    private RoundedComboBox _cboModule = null!;
+    private RoundedComboBox _cboTheme = null!;
+    private RoundedComboBox _cboGraphStyle = null!;
+    private RoundedNumericUpDown _numRefresh = null!;
     private CheckBox _chkStartup = null!;
 
     // Hardware
     private CheckBox _chkCpuUsage = null!, _chkGpuUsage = null!, _chkCpuTemp = null!, _chkGpuTemp = null!, _chkGraphs = null!;
     private ColorButton _btnText = null!, _btnGraphCpu = null!, _btnGraphGpu = null!, _btnWarning = null!;
-    private NumericUpDown _numWarnCpu = null!, _numWarnGpu = null!;
+    private RoundedNumericUpDown _numWarnCpu = null!, _numWarnGpu = null!;
 
     // Lava lamp
-    private ComboBox _cboColorSrc = null!;
-    private NumericUpDown _numColorMin = null!, _numColorMax = null!;
+    private RoundedComboBox _cboColorSrc = null!;
+    private RoundedNumericUpDown _numColorMin = null!, _numColorMax = null!;
     private Label _lblColorUnit = null!;
     private ColorBarEditor _colorBar = null!;
     private Button _btnStopColor = null!, _btnRemoveStop = null!;
-    private TrackBar _trkSpread = null!;
+    private FluentSlider _trkSpread = null!;
     private Label _lblSpread = null!;
-    private NumericUpDown _numChangeMean = null!, _numChangeAlpha = null!, _numChangeBeta = null!;
+    private RoundedNumericUpDown _numChangeMean = null!, _numChangeAlpha = null!, _numChangeBeta = null!;
     private TimeSpreadChart _timeSpreadChart = null!;
-    private ComboBox _cboMotion = null!;
+    private RoundedComboBox _cboMotion = null!;
     private CheckBox _chkFollowMusic = null!, _chkRamSize = null!;
-    private TrackBar _trkBubbleScale = null!, _trkIntensity = null!;
+    private FluentSlider _trkBubbleScale = null!, _trkIntensity = null!;
     private Label _lblBubbleScale = null!, _lblIntensity = null!;
-    private NumericUpDown _numFps = null!;
+    private RoundedNumericUpDown _numFps = null!;
 
     // Media & Image
     private CheckBox _chkMediaCover = null!, _chkMediaButtons = null!, _chkMediaLampBg = null!;
-    private TrackBar _trkMediaOpacity = null!;
+    private FluentSlider _trkMediaOpacity = null!;
     private Label _lblMediaOpacity = null!;
-    private NumericUpDown _numScrollSpeed = null!, _numScrollPause = null!;
+    private RoundedNumericUpDown _numScrollSpeed = null!, _numScrollPause = null!;
     private Label _lblImage = null!;
-    private ComboBox _cboFit = null!;
+    private RoundedComboBox _cboFit = null!;
 
     public SettingsForm(SettingsService service)
     {
         _service = service;
 
+        SuspendLayout();
         AutoScaleDimensions = new SizeF(96f, 96f);
         AutoScaleMode = AutoScaleMode.Dpi;
 
         Text = "WinTaskStat Settings";
-        Font = new Font("Segoe UI", 9.5f);
+        Font = _fontBody;
         ForeColor = TextPrimary;
         BackColor = ContentBack;
-        FormBorderStyle = FormBorderStyle.FixedSingle; // FixedDialog 會隱藏標題列圖示，改用 FixedSingle 才能顯示左上角 icon
-        ShowIcon = true;
+        FormBorderStyle = FormBorderStyle.FixedSingle;
         MaximizeBox = false;
         MinimizeBox = false;
+        ShowIcon = true;
         StartPosition = FormStartPosition.CenterScreen;
-        ClientSize = new Size(760, 640);
+        ClientSize = new Size(800, 640);
         ShowInTaskbar = true;
 
         var iconPath = Path.Combine(AppContext.BaseDirectory, "Assets", "WTS.ico");
-        if (File.Exists(iconPath)) Icon = new Icon(iconPath);
+        if (File.Exists(iconPath))
+        {
+            _windowIcon = new Icon(iconPath);
+            Icon = _windowIcon;
+        }
 
         BuildUi();
+        ResumeLayout(false);
+        PerformLayout();
+
         WireAutoSave();
         LoadToUi(_service.Current);
         SelectPage(0);
@@ -119,11 +134,10 @@ public sealed class SettingsForm : Form
     {
         base.OnLoad(e);
         var area = Screen.FromControl(this).WorkingArea;
-        if (Height > area.Height)
-        {
-            Height = area.Height;
-            CenterToScreen();
-        }
+        bool resized = false;
+        if (Width > area.Width) { Width = area.Width; resized = true; }
+        if (Height > area.Height) { Height = area.Height; resized = true; }
+        if (resized) CenterToScreen();
     }
 
     protected override void OnHandleCreated(EventArgs e)
@@ -133,6 +147,21 @@ public sealed class SettingsForm : Form
         DwmSetWindowAttribute(Handle, DWMWA_USE_IMMERSIVE_DARK_MODE, ref dark, sizeof(int));
         int corner = DWMWCP_ROUND;
         DwmSetWindowAttribute(Handle, DWMWA_WINDOW_CORNER_PREFERENCE, ref corner, sizeof(int));
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            _windowIcon?.Dispose();
+            _windowIcon = null;
+            _fontBody.Dispose();
+            _fontTitle.Dispose();
+            _fontSection.Dispose();
+            _fontSmall.Dispose();
+            _fontButton.Dispose();
+        }
+        base.Dispose(disposing);
     }
 
     // ───────── UI construction ─────────
@@ -283,11 +312,11 @@ public sealed class SettingsForm : Form
 
         _numColorMin = DecimalNum(-20, 150, 1, 0, 74);
         _numColorMax = DecimalNum(-20, 150, 1, 0, 74);
-        _lblColorUnit = Hint("°C (min < max)");
+        _lblColorUnit = Hint("°C");
         Row("Range:", Flow(Caption("Min"), _numColorMin, Caption("Max"), _numColorMax, _lblColorUnit));
 
         // Interactive color bar + stop action buttons + helper text
-        _colorBar = new ColorBarEditor { Width = 360, Height = 38, Margin = new Padding(0, 2, 0, 6) };
+        _colorBar = new ColorBarEditor { Dock = DockStyle.Top, Height = 38, Margin = new Padding(0, 2, 0, 6) };
         _btnStopColor = FlatButton("Stop color…", (_, _) => PickSelectedStopColor(), width: 118);
         _btnRemoveStop = FlatButton("Remove stop", (_, _) => _colorBar.RemoveSelected(), width: 118);
         var stopHint = Hint("Drag to move · click to add · right-click to remove");
@@ -301,10 +330,11 @@ public sealed class SettingsForm : Form
             BackColor = CardBack,
             Margin = Padding.Empty
         };
+        barBlock.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         barBlock.Controls.Add(_colorBar);
         barBlock.Controls.Add(Flow(_btnStopColor, _btnRemoveStop));
         barBlock.Controls.Add(stopHint);
-        Row("Color bar:", barBlock);
+        Row("Color bar:", barBlock, fillWidth: true);
 
         _trkSpread = Slider(0, 100, 220);
         _lblSpread = ValueLabel("15%");
@@ -318,8 +348,8 @@ public sealed class SettingsForm : Form
         _numChangeBeta = DecimalNum(0.5m, 5.0m, 0.1m, 1, 74);
         Row("Spread / shape:", Flow(Caption("α"), _numChangeAlpha, Caption("β"), _numChangeBeta));
 
-        _timeSpreadChart = new TimeSpreadChart { Width = 360, Height = 92, Margin = new Padding(0, 4, 0, 2) };
-        Row("Time spread:", _timeSpreadChart);
+        _timeSpreadChart = new TimeSpreadChart { Width = 320, Height = 96, Font = _fontSmall, Margin = new Padding(0, 4, 0, 2) };
+        Row("Time spread:", _timeSpreadChart, fillWidth: true);
 
         AddCard(stack, "MOTION & SIZE");
         _cboMotion = Combo(("CPU usage", MotionSource.CpuUsage), ("GPU usage", MotionSource.GpuUsage));
@@ -420,7 +450,7 @@ public sealed class SettingsForm : Form
         {
             Text = title,
             AutoSize = true,
-            Font = new Font("Segoe UI Semibold", 18f),
+            Font = _fontTitle,
             ForeColor = TextPrimary,
             BackColor = ContentBack,
             Margin = new Padding(0, 0, 0, 4)
@@ -430,7 +460,6 @@ public sealed class SettingsForm : Form
         {
             Text = subtitle,
             AutoSize = true,
-            Font = new Font("Segoe UI", 9.5f),
             ForeColor = TextMuted,
             BackColor = ContentBack,
             Margin = new Padding(0, 0, 0, 16)
@@ -462,14 +491,14 @@ public sealed class SettingsForm : Form
             BackColor = CardBack,
             Margin = Padding.Empty
         };
-        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 138));
+        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 148));
         grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
 
         var hdr = new Label
         {
             Text = sectionHeader,
             AutoSize = true,
-            Font = new Font("Segoe UI Semibold", 8.5f),
+            Font = _fontSection,
             ForeColor = Accent,
             BackColor = CardBack,
             Margin = new Padding(0, 0, 0, 10)
@@ -482,7 +511,7 @@ public sealed class SettingsForm : Form
         _currentCardGrid = grid;
     }
 
-    private void Row(string label, Control control)
+    private void Row(string label, Control control, bool fillWidth = false)
     {
         var l = new Label
         {
@@ -494,7 +523,7 @@ public sealed class SettingsForm : Form
             Margin = new Padding(0, 7, 10, 7)
         };
         control.Margin = new Padding(0, 4, 0, 4);
-        control.Anchor = AnchorStyles.Left;
+        control.Anchor = fillWidth ? (AnchorStyles.Left | AnchorStyles.Right) : AnchorStyles.Left;
         _currentCardGrid.Controls.Add(l);
         _currentCardGrid.Controls.Add(control);
     }
@@ -523,11 +552,11 @@ public sealed class SettingsForm : Form
         Margin = new Padding(4, 6, 6, 0)
     };
 
-    private static Label Hint(string text) => new()
+    private Label Hint(string text) => new()
     {
         Text = text,
         AutoSize = true,
-        Font = new Font("Segoe UI", 8.8f),
+        Font = _fontSmall,
         ForeColor = TextMuted,
         BackColor = CardBack,
         Margin = new Padding(8, 6, 0, 0)
@@ -542,48 +571,43 @@ public sealed class SettingsForm : Form
         Margin = new Padding(8, 5, 0, 0)
     };
 
-    private static CheckBox Check(string text) => new()
+    private static CheckBox Check(string text) => new RoundedCheckBox
     {
         Text = text,
-        AutoSize = true,
         ForeColor = TextPrimary,
         BackColor = CardBack,
         Margin = new Padding(0, 4, 18, 4)
     };
 
-    private static NumericUpDown Num(int min, int max, int step, int width) =>
+    private static RoundedNumericUpDown Num(int min, int max, int step, int width) =>
         DecimalNum(min, max, step, 0, width);
 
-    private static NumericUpDown DecimalNum(decimal min, decimal max, decimal step, int decimals, int width) => new()
+    private static RoundedNumericUpDown DecimalNum(decimal min, decimal max, decimal step, int decimals, int width) => new()
     {
         Minimum = min,
         Maximum = max,
         Increment = step,
         DecimalPlaces = decimals,
-        Width = width,
-        BackColor = InputBack,
-        ForeColor = TextPrimary,
-        BorderStyle = BorderStyle.FixedSingle,
+        Width = Math.Max(width, 82),
+        Height = 28,
         Margin = new Padding(0, 3, 10, 3)
     };
 
-    private static TrackBar Slider(int min, int max, int width) => new()
+    private static FluentSlider Slider(int min, int max, int width) => new()
     {
         Minimum = min,
         Maximum = max,
-        TickStyle = TickStyle.None,
-        AutoSize = false,
         Width = width,
         Height = 26,
-        BackColor = CardBack,
         Margin = new Padding(0, 2, 0, 2)
     };
 
-    private static Button FlatButton(string text, EventHandler onClick, int width = 96)
+    private Button FlatButton(string text, EventHandler onClick, int width = 96)
     {
         var b = new RoundedButton
         {
             Text = text,
+            Font = _fontButton,
             Width = width,
             Height = 28,
             Margin = new Padding(0, 2, 8, 2)
@@ -597,24 +621,21 @@ public sealed class SettingsForm : Form
         public override string ToString() => Text;
     }
 
-    private static ComboBox Combo<T>(params (string text, T value)[] items)
+    private static RoundedComboBox Combo<T>(params (string text, T value)[] items)
     {
-        var c = new ComboBox
+        var c = new RoundedComboBox
         {
-            DropDownStyle = ComboBoxStyle.DropDownList,
-            FlatStyle = FlatStyle.Flat,
             Width = 220,
-            BackColor = InputBack,
-            ForeColor = TextPrimary
+            Height = 30
         };
         foreach (var (text, value) in items) c.Items.Add(new Choice<T>(text, value));
         c.SelectedIndex = 0;
         return c;
     }
 
-    private static T Selected<T>(ComboBox c) => ((Choice<T>)c.SelectedItem!).Value;
+    private static T Selected<T>(RoundedComboBox c) => ((Choice<T>)c.SelectedItem!).Value;
 
-    private static void Select<T>(ComboBox c, T value)
+    private static void Select<T>(RoundedComboBox c, T value)
     {
         foreach (Choice<T> item in c.Items)
         {
@@ -710,7 +731,7 @@ public sealed class SettingsForm : Form
         decimal minBound = isTemp ? -20m : 0m;
         decimal maxBound = isTemp ? 150m : 100m;
 
-        _lblColorUnit.Text = isTemp ? "°C (min < max)" : "% (min < max)";
+        _lblColorUnit.Text = isTemp ? "°C" : "%";
 
         if (clampCurrentValues)
         {
@@ -922,7 +943,7 @@ public sealed class SettingsForm : Form
         }
     }
 
-    private static decimal ClampDec(decimal value, NumericUpDown control) =>
+    private static decimal ClampDec(decimal value, RoundedNumericUpDown control) =>
         Math.Clamp(value, control.Minimum, control.Maximum);
 
     private static Color ParseHex(string? hex, Color fallback)
@@ -946,6 +967,885 @@ public sealed class SettingsForm : Form
     }
 
     // ───────── Custom controls ─────────
+    /// <summary>Windows 11 Fluent-style slider: rounded capsule track + circular thumb with animated accent core.</summary>
+    private sealed class FluentSlider : Control
+    {
+        private int _min;
+        private int _max = 100;
+        private int _value;
+        private int _smallChange = 1;
+        private int _largeChange = 10;
+        private bool _hovered;
+        private bool _dragging;
+
+        public event EventHandler? ValueChanged;
+
+        public FluentSlider()
+        {
+            SetStyle(
+                ControlStyles.UserPaint |
+                ControlStyles.AllPaintingInWmPaint |
+                ControlStyles.OptimizedDoubleBuffer |
+                ControlStyles.ResizeRedraw |
+                ControlStyles.Selectable,
+                true);
+
+            Cursor = Cursors.Hand;
+            BackColor = CardBack;
+        }
+
+        [Browsable(false)]
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+        public int Minimum
+        {
+            get => _min;
+            set { _min = value; if (_max < _min) _max = _min; Value = Math.Clamp(_value, _min, _max); Invalidate(); }
+        }
+
+        [Browsable(false)]
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+        public int Maximum
+        {
+            get => _max;
+            set { _max = value; if (_min > _max) _min = _max; Value = Math.Clamp(_value, _min, _max); Invalidate(); }
+        }
+
+        [Browsable(false)]
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+        public int SmallChange
+        {
+            get => _smallChange;
+            set => _smallChange = Math.Max(1, value);
+        }
+
+        [Browsable(false)]
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+        public int LargeChange
+        {
+            get => _largeChange;
+            set => _largeChange = Math.Max(1, value);
+        }
+
+        [Browsable(false)]
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+        public int Value
+        {
+            get => _value;
+            set
+            {
+                int clamped = Math.Clamp(value, _min, _max);
+                if (clamped == _value) return;
+                _value = clamped;
+                Invalidate();
+                ValueChanged?.Invoke(this, EventArgs.Empty);
+            }
+        }
+
+        private float DpiScale => DeviceDpi / 96f;
+        private float ThumbRadius => 9f * DpiScale;
+        private float TrackLeft => ThumbRadius + 2f;
+        private float TrackRight => Math.Max(TrackLeft + 1f, Width - ThumbRadius - 2f);
+
+        private int XToValue(int x)
+        {
+            double frac = Math.Clamp((x - TrackLeft) / (TrackRight - TrackLeft), 0.0, 1.0);
+            double raw = _min + frac * (_max - _min);
+            if (_smallChange > 1)
+                raw = _min + Math.Round((raw - _min) / _smallChange) * _smallChange;
+            return Math.Clamp((int)Math.Round(raw), _min, _max);
+        }
+
+        protected override void OnMouseEnter(EventArgs e) { _hovered = true; Invalidate(); base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e) { _hovered = false; Invalidate(); base.OnMouseLeave(e); }
+        protected override void OnGotFocus(EventArgs e) { Invalidate(); base.OnGotFocus(e); }
+        protected override void OnLostFocus(EventArgs e) { Invalidate(); base.OnLostFocus(e); }
+
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            base.OnMouseDown(e);
+            if (e.Button != MouseButtons.Left) return;
+            Focus();
+            _dragging = true;
+            Capture = true;
+            Value = XToValue(e.X);
+            Invalidate();
+        }
+
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            base.OnMouseMove(e);
+            if (_dragging) Value = XToValue(e.X);
+        }
+
+        protected override void OnMouseUp(MouseEventArgs e)
+        {
+            base.OnMouseUp(e);
+            if (_dragging)
+            {
+                _dragging = false;
+                Capture = false;
+                Invalidate();
+            }
+        }
+
+        protected override void OnMouseWheel(MouseEventArgs e)
+        {
+            base.OnMouseWheel(e);
+            if (!Enabled) return;
+            Value = _value + (e.Delta > 0 ? _smallChange : -_smallChange);
+            if (e is HandledMouseEventArgs h) h.Handled = true;
+        }
+
+        protected override bool IsInputKey(Keys keyData) =>
+            keyData is Keys.Left or Keys.Right or Keys.Home or Keys.End || base.IsInputKey(keyData);
+
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            base.OnKeyDown(e);
+            if (e.KeyCode == Keys.Left) { Value = _value - _smallChange; e.Handled = true; }
+            else if (e.KeyCode == Keys.Right) { Value = _value + _smallChange; e.Handled = true; }
+            else if (e.KeyCode == Keys.PageDown) { Value = _value - _largeChange; e.Handled = true; }
+            else if (e.KeyCode == Keys.PageUp) { Value = _value + _largeChange; e.Handled = true; }
+            else if (e.KeyCode == Keys.Home) { Value = _min; e.Handled = true; }
+            else if (e.KeyCode == Keys.End) { Value = _max; e.Handled = true; }
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.Clear(Parent?.BackColor ?? CardBack);
+
+            float scale = DpiScale;
+            float left = TrackLeft;
+            float right = TrackRight;
+            float cy = Height / 2f;
+            float trackH = 4f * scale;
+            float trackR = trackH / 2f;
+
+            double frac = _max > _min ? (_value - _min) / (double)(_max - _min) : 0.0;
+            float thumbX = left + (float)(frac * (right - left));
+
+            // Full background track
+            using (var bgPath = RoundedRect(new RectangleF(left, cy - trackR, right - left, trackH), trackR))
+            using (var bgBrush = new SolidBrush(Color.FromArgb(82, 82, 92)))
+                g.FillPath(bgBrush, bgPath);
+
+            // Active filled track
+            float activeW = Math.Max(0f, thumbX - left);
+            if (activeW > 0.5f)
+            {
+                using var fillPath = RoundedRect(new RectangleF(left, cy - trackR, activeW, trackH), trackR);
+                using var fillBrush = new SolidBrush(Enabled ? Accent : Color.FromArgb(85, 130, 155));
+                g.FillPath(fillBrush, fillPath);
+            }
+
+            // Outer circular thumb ring
+            float outerR = ThumbRadius;
+            var outerRect = new RectangleF(thumbX - outerR, cy - outerR, outerR * 2f, outerR * 2f);
+            using (var ringBrush = new SolidBrush(Color.FromArgb(62, 62, 70)))
+            using (var ringPen = new Pen(Focused ? Accent : Color.FromArgb(110, 110, 122), 1.1f))
+            {
+                g.FillEllipse(ringBrush, outerRect);
+                g.DrawEllipse(ringPen, outerRect);
+            }
+
+            // Inner accent core (expands on hover, shrinks slightly while dragging — Fluent Win11 style)
+            float coreR = (_dragging ? 4.2f : (_hovered ? 6.2f : 5.0f)) * scale;
+            var coreRect = new RectangleF(thumbX - coreR, cy - coreR, coreR * 2f, coreR * 2f);
+            using var coreBrush = new SolidBrush(Enabled ? Accent : TextDisabled);
+            g.FillEllipse(coreBrush, coreRect);
+        }
+    }
+
+    private sealed class RoundedComboBox : Control
+    {
+        private int _selectedIndex = -1;
+        private bool _hovered;
+        private bool _open;
+        private DateTime _lastClosedUtc;
+        private ToolStripDropDown? _dropDown;
+
+        public List<object> Items { get; } = [];
+        public event EventHandler? SelectedIndexChanged;
+
+        public RoundedComboBox()
+        {
+            SetStyle(
+                ControlStyles.UserPaint |
+                ControlStyles.AllPaintingInWmPaint |
+                ControlStyles.OptimizedDoubleBuffer |
+                ControlStyles.ResizeRedraw |
+                ControlStyles.Selectable,
+                true);
+
+            Cursor = Cursors.Hand;
+            ForeColor = TextPrimary;
+            BackColor = CardBack;
+        }
+
+        [Browsable(false)]
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+        public int SelectedIndex
+        {
+            get => _selectedIndex;
+            set
+            {
+                int next = Items.Count == 0 ? -1 : Math.Clamp(value, 0, Items.Count - 1);
+                if (next == _selectedIndex) return;
+                _selectedIndex = next;
+                Invalidate();
+                SelectedIndexChanged?.Invoke(this, EventArgs.Empty);
+            }
+        }
+
+        [Browsable(false)]
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+        public object? SelectedItem
+        {
+            get => _selectedIndex >= 0 && _selectedIndex < Items.Count ? Items[_selectedIndex] : null;
+            set => SelectedIndex = value is null ? -1 : Items.IndexOf(value);
+        }
+
+        private float DpiScale => DeviceDpi / 96f;
+
+        protected override void OnMouseEnter(EventArgs e) { _hovered = true; Invalidate(); base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e) { _hovered = false; Invalidate(); base.OnMouseLeave(e); }
+        protected override void OnGotFocus(EventArgs e) { Invalidate(); base.OnGotFocus(e); }
+        protected override void OnLostFocus(EventArgs e) { Invalidate(); base.OnLostFocus(e); }
+
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            base.OnMouseDown(e);
+            if (e.Button != MouseButtons.Left || Items.Count == 0) return;
+            Focus();
+
+            // Prevent immediate reopen when clicking the button itself to dismiss the popup.
+            if ((DateTime.UtcNow - _lastClosedUtc).TotalMilliseconds < 150) return;
+            if (_open) _dropDown?.Close();
+            else ShowDropDown();
+        }
+
+        protected override void OnMouseWheel(MouseEventArgs e)
+        {
+            base.OnMouseWheel(e);
+            if (!Enabled || Items.Count == 0) return;
+            int delta = e.Delta > 0 ? -1 : 1;
+            SelectedIndex = Math.Clamp(_selectedIndex + delta, 0, Items.Count - 1);
+            if (e is HandledMouseEventArgs h) h.Handled = true;
+        }
+
+        protected override bool IsInputKey(Keys keyData) =>
+            keyData is Keys.Up or Keys.Down or Keys.Enter or Keys.Space || base.IsInputKey(keyData);
+
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            base.OnKeyDown(e);
+            if (Items.Count == 0) return;
+            if (e.KeyCode == Keys.Down) { SelectedIndex = Math.Min(Items.Count - 1, _selectedIndex + 1); e.Handled = true; }
+            else if (e.KeyCode == Keys.Up) { SelectedIndex = Math.Max(0, _selectedIndex - 1); e.Handled = true; }
+            else if (e.KeyCode is Keys.Space or Keys.Enter) { ShowDropDown(); e.Handled = true; }
+        }
+
+        private void ShowDropDown()
+        {
+            if (Items.Count == 0) return;
+            _dropDown?.Dispose();
+
+            int itemH = (int)Math.Round(32f * DpiScale);
+            int pad = (int)Math.Round(4f * DpiScale);
+            int listH = Items.Count * itemH + pad * 2;
+            var list = new PopupList(Items, _selectedIndex, itemH, pad, Font)
+            {
+                Size = new Size(Width, listH)
+            };
+
+            var host = new ToolStripControlHost(list)
+            {
+                AutoSize = false,
+                Padding = Padding.Empty,
+                Margin = Padding.Empty,
+                Size = list.Size
+            };
+
+            var dd = new ToolStripDropDown
+            {
+                AutoSize = false,
+                Padding = Padding.Empty,
+                Margin = Padding.Empty,
+                BackColor = Color.FromArgb(42, 42, 48),
+                DropShadowEnabled = true,
+                Size = new Size(list.Width + 2, list.Height + 2)
+            };
+            dd.Items.Add(host);
+
+            list.ItemChosen += (_, idx) =>
+            {
+                dd.Close();
+                SelectedIndex = idx;
+            };
+
+            dd.Opened += (_, _) =>
+            {
+                int corner = DWMWCP_ROUND;
+                DwmSetWindowAttribute(dd.Handle, DWMWA_WINDOW_CORNER_PREFERENCE, ref corner, sizeof(int));
+            };
+            dd.Closed += (_, _) =>
+            {
+                _open = false;
+                _lastClosedUtc = DateTime.UtcNow;
+                Invalidate();
+            };
+
+            _dropDown = dd;
+            _open = true;
+            Invalidate();
+            dd.Show(this, new Point(0, Height + 3));
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.Clear(Parent?.BackColor ?? CardBack);
+
+            float scale = DpiScale;
+            float radius = 5f * scale;
+            var rect = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
+            using var path = RoundedRect(rect, radius);
+
+            Color fillCol = !Enabled
+                ? Color.FromArgb(44, 44, 48)
+                : (_open || _hovered ? Color.FromArgb(62, 62, 69) : InputBack);
+            Color borderCol = _open || Focused
+                ? Accent
+                : (_hovered ? Color.FromArgb(116, 116, 126) : InputBorder);
+
+            using (var fill = new SolidBrush(fillCol))
+                g.FillPath(fill, path);
+            using (var pen = new Pen(borderCol, _open || Focused ? 1.4f : 1f))
+                g.DrawPath(pen, path);
+
+            int arrowArea = (int)Math.Round(28f * scale);
+            int padL = (int)Math.Round(10f * scale);
+            string text = SelectedItem?.ToString() ?? string.Empty;
+            TextRenderer.DrawText(
+                g,
+                text,
+                Font,
+                new Rectangle(padL, 0, Math.Max(0, Width - padL - arrowArea), Height),
+                Enabled ? TextPrimary : TextDisabled,
+                TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine);
+
+            // Chevron arrow on the right
+            float cx = Width - arrowArea / 2f;
+            float cy = Height / 2f;
+            float aw = 4f * scale;
+            float ah = 2.4f * scale;
+            using var arrowPen = new Pen(Enabled ? TextMuted : TextDisabled, 1.5f)
+            {
+                StartCap = LineCap.Round,
+                EndCap = LineCap.Round,
+                LineJoin = LineJoin.Round
+            };
+            PointF[] pts = _open
+                ? [new(cx - aw, cy + ah), new(cx, cy - ah), new(cx + aw, cy + ah)]
+                : [new(cx - aw, cy - ah), new(cx, cy + ah), new(cx + aw, cy - ah)];
+            g.DrawLines(arrowPen, pts);
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) _dropDown?.Dispose();
+            base.Dispose(disposing);
+        }
+
+        private sealed class PopupList : Control
+        {
+            private readonly List<object> _items;
+            private readonly int _selectedIndex;
+            private readonly int _itemHeight;
+            private readonly int _pad;
+            private int _hoverIndex = -1;
+
+            public event EventHandler<int>? ItemChosen;
+
+            public PopupList(List<object> items, int selectedIndex, int itemHeight, int pad, Font font)
+            {
+                _items = items;
+                _selectedIndex = selectedIndex;
+                _itemHeight = itemHeight;
+                _pad = pad;
+                Font = font;
+                DoubleBuffered = true;
+                Cursor = Cursors.Hand;
+                BackColor = Color.FromArgb(42, 42, 48);
+            }
+
+            private int IndexAt(int y)
+            {
+                int idx = (y - _pad) / _itemHeight;
+                return idx >= 0 && idx < _items.Count ? idx : -1;
+            }
+
+            protected override void OnMouseMove(MouseEventArgs e)
+            {
+                int idx = IndexAt(e.Y);
+                if (idx != _hoverIndex) { _hoverIndex = idx; Invalidate(); }
+                base.OnMouseMove(e);
+            }
+
+            protected override void OnMouseLeave(EventArgs e)
+            {
+                _hoverIndex = -1;
+                Invalidate();
+                base.OnMouseLeave(e);
+            }
+
+            protected override void OnMouseClick(MouseEventArgs e)
+            {
+                base.OnMouseClick(e);
+                if (e.Button != MouseButtons.Left) return;
+                int idx = IndexAt(e.Y);
+                if (idx >= 0) ItemChosen?.Invoke(this, idx);
+            }
+
+            protected override void OnPaint(PaintEventArgs e)
+            {
+                var g = e.Graphics;
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.Clear(BackColor);
+
+                float scale = DeviceDpi / 96f;
+                using (var border = new Pen(Color.FromArgb(68, 68, 76), 1f))
+                    g.DrawRectangle(border, 0, 0, Width - 1, Height - 1);
+
+                for (int i = 0; i < _items.Count; i++)
+                {
+                    int y = _pad + i * _itemHeight;
+                    bool sel = i == _selectedIndex;
+                    bool hov = i == _hoverIndex;
+                    var itemRect = new RectangleF(_pad, y + 1, Width - _pad * 2, _itemHeight - 2);
+
+                    if (sel || hov)
+                    {
+                        var bg = hov ? Color.FromArgb(62, 62, 70) : Color.FromArgb(52, 52, 60);
+                        using var pill = RoundedRect(itemRect, 5f * scale);
+                        using var brush = new SolidBrush(bg);
+                        g.FillPath(brush, pill);
+                    }
+
+                    if (sel)
+                    {
+                        float barW = 3f * scale;
+                        float barInset = 7f * scale;
+                        using var accentBar = RoundedRect(
+                            new RectangleF(_pad + 2f * scale, y + barInset, barW, Math.Max(4f, _itemHeight - barInset * 2f)),
+                            barW / 2f);
+                        using var brush = new SolidBrush(Accent);
+                        g.FillPath(brush, accentBar);
+                    }
+
+                    int textInset = _pad + (int)Math.Round(12f * scale);
+                    TextRenderer.DrawText(
+                        g,
+                        _items[i].ToString() ?? string.Empty,
+                        Font,
+                        new Rectangle(textInset, y, Math.Max(0, Width - textInset - _pad - 4), _itemHeight),
+                        TextPrimary,
+                        TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine);
+                }
+            }
+        }
+    }
+
+    private sealed class RoundedNumericUpDown : Control
+    {
+        private readonly TextBox _box;
+        private readonly System.Windows.Forms.Timer _repeatTimer;
+        private decimal _min = 0;
+        private decimal _max = 100;
+        private decimal _increment = 1;
+        private int _decimalPlaces;
+        private decimal _value;
+        private int _hoverPart;   // 0 = none, 1 = up, 2 = down
+        private int _pressedPart; // 0 = none, 1 = up, 2 = down
+        private bool _hovered;
+
+        public event EventHandler? ValueChanged;
+
+        public RoundedNumericUpDown()
+        {
+            SetStyle(
+                ControlStyles.UserPaint |
+                ControlStyles.AllPaintingInWmPaint |
+                ControlStyles.OptimizedDoubleBuffer |
+                ControlStyles.ResizeRedraw,
+                true);
+
+            BackColor = CardBack;
+            ForeColor = TextPrimary;
+
+            _box = new TextBox
+            {
+                BorderStyle = BorderStyle.None,
+                BackColor = InputBack,
+                ForeColor = TextPrimary,
+                Font = Font
+            };
+            _box.Enter += (_, _) => Invalidate();
+            _box.Leave += (_, _) => { CommitText(); Invalidate(); };
+            _box.KeyDown += OnBoxKeyDown;
+            _box.MouseWheel += OnWheel;
+            Controls.Add(_box);
+
+            _repeatTimer = new System.Windows.Forms.Timer { Interval = 380 };
+            _repeatTimer.Tick += (_, _) =>
+            {
+                _repeatTimer.Interval = 65;
+                if (_pressedPart == 1) Step(1);
+                else if (_pressedPart == 2) Step(-1);
+            };
+
+            UpdateText();
+            LayoutInner();
+        }
+
+        [Browsable(false)]
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+        public decimal Minimum
+        {
+            get => _min;
+            set { _min = value; if (_max < _min) _max = _min; Value = Math.Clamp(_value, _min, _max); Invalidate(); }
+        }
+
+        [Browsable(false)]
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+        public decimal Maximum
+        {
+            get => _max;
+            set { _max = value; if (_min > _max) _min = _max; Value = Math.Clamp(_value, _min, _max); Invalidate(); }
+        }
+
+        [Browsable(false)]
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+        public decimal Increment
+        {
+            get => _increment;
+            set => _increment = value > 0 ? value : 1;
+        }
+
+        [Browsable(false)]
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+        public int DecimalPlaces
+        {
+            get => _decimalPlaces;
+            set { _decimalPlaces = Math.Clamp(value, 0, 6); UpdateText(); }
+        }
+
+        [Browsable(false)]
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+        public decimal Value
+        {
+            get => _value;
+            set
+            {
+                var clamped = Math.Round(Math.Clamp(value, _min, _max), _decimalPlaces);
+                bool changed = clamped != _value;
+                _value = clamped;
+                UpdateText();
+                if (changed)
+                {
+                    Invalidate();
+                    ValueChanged?.Invoke(this, EventArgs.Empty);
+                }
+            }
+        }
+
+        private float DpiScale => DeviceDpi / 96f;
+        private int ButtonWidth => (int)Math.Round(22f * DpiScale);
+
+        private void LayoutInner()
+        {
+            int padL = (int)Math.Round(8f * DpiScale);
+            int padR = ButtonWidth + (int)Math.Round(4f * DpiScale);
+            int boxH = _box.PreferredHeight;
+            _box.SetBounds(padL, Math.Max(2, (Height - boxH) / 2), Math.Max(10, Width - padL - padR), boxH);
+        }
+
+        private void UpdateText()
+        {
+            string formatted = _value.ToString($"F{_decimalPlaces}", CultureInfo.InvariantCulture);
+            if (_box.Text != formatted) _box.Text = formatted;
+        }
+
+        private void CommitText()
+        {
+            string raw = _box.Text.Trim();
+            if (decimal.TryParse(raw, NumberStyles.Number, CultureInfo.InvariantCulture, out var parsed) ||
+                decimal.TryParse(raw, NumberStyles.Number, CultureInfo.CurrentCulture, out parsed))
+            {
+                Value = parsed;
+            }
+            else
+            {
+                UpdateText();
+            }
+        }
+
+        private void Step(int dir)
+        {
+            CommitText();
+            Value = _value + _increment * dir;
+        }
+
+        private void OnBoxKeyDown(object? sender, KeyEventArgs e)
+        {
+            if (e.KeyCode == Keys.Up) { Step(1); e.Handled = true; e.SuppressKeyPress = true; }
+            else if (e.KeyCode == Keys.Down) { Step(-1); e.Handled = true; e.SuppressKeyPress = true; }
+            else if (e.KeyCode == Keys.Enter) { CommitText(); e.Handled = true; e.SuppressKeyPress = true; }
+        }
+
+        private void OnWheel(object? sender, MouseEventArgs e)
+        {
+            if (!Enabled) return;
+            Step(e.Delta > 0 ? 1 : -1);
+            if (e is HandledMouseEventArgs h) h.Handled = true;
+        }
+
+        private int HitPart(Point p)
+        {
+            if (p.X < Width - ButtonWidth) return 0;
+            return p.Y < Height / 2 ? 1 : 2;
+        }
+
+        protected override void OnResize(EventArgs e) { base.OnResize(e); LayoutInner(); }
+        protected override void OnFontChanged(EventArgs e) { base.OnFontChanged(e); _box.Font = Font; LayoutInner(); Invalidate(); }
+        protected override void OnDpiChangedAfterParent(EventArgs e) { base.OnDpiChangedAfterParent(e); _box.Font = Font; LayoutInner(); Invalidate(); }
+        protected override void OnMouseWheel(MouseEventArgs e) { OnWheel(this, e); base.OnMouseWheel(e); }
+
+        protected override void OnMouseEnter(EventArgs e) { _hovered = true; Invalidate(); base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e)
+        {
+            _hovered = false;
+            _hoverPart = 0;
+            _pressedPart = 0;
+            _repeatTimer.Stop();
+            Invalidate();
+            base.OnMouseLeave(e);
+        }
+
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            int part = HitPart(e.Location);
+            if (part != _hoverPart)
+            {
+                _hoverPart = part;
+                Cursor = part > 0 ? Cursors.Hand : Cursors.IBeam;
+                Invalidate();
+            }
+            base.OnMouseMove(e);
+        }
+
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            base.OnMouseDown(e);
+            if (e.Button != MouseButtons.Left) return;
+            int part = HitPart(e.Location);
+            if (part == 0)
+            {
+                _box.Focus();
+                return;
+            }
+            _pressedPart = part;
+            Step(part == 1 ? 1 : -1);
+            _repeatTimer.Interval = 380;
+            _repeatTimer.Start();
+            Invalidate();
+        }
+
+        protected override void OnMouseUp(MouseEventArgs e)
+        {
+            base.OnMouseUp(e);
+            if (_pressedPart != 0)
+            {
+                _pressedPart = 0;
+                _repeatTimer.Stop();
+                Invalidate();
+            }
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.Clear(Parent?.BackColor ?? CardBack);
+
+            float radius = 5f * DpiScale;
+            var rect = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
+            using var outerPath = RoundedRect(rect, radius);
+
+            using (var fill = new SolidBrush(InputBack))
+                g.FillPath(fill, outerPath);
+
+            int btnW = ButtonWidth;
+            float splitX = Width - btnW;
+            float midY = Height / 2f;
+
+            // Highlight hovered or pressed stepper half, clipped to rounded outer shape
+            if (_hoverPart > 0 || _pressedPart > 0)
+            {
+                int active = _pressedPart > 0 ? _pressedPart : _hoverPart;
+                var partCol = _pressedPart > 0 ? Color.FromArgb(80, 80, 90) : Color.FromArgb(66, 66, 74);
+                var halfRect = active == 1
+                    ? new RectangleF(splitX, 0, btnW, midY)
+                    : new RectangleF(splitX, midY, btnW, Height - midY);
+                g.SetClip(outerPath);
+                using var partBrush = new SolidBrush(partCol);
+                g.FillRectangle(partBrush, halfRect);
+                g.ResetClip();
+            }
+
+            // Divider lines for stepper buttons
+            using (var divPen = new Pen(Color.FromArgb(72, 72, 80), 1f))
+            {
+                g.DrawLine(divPen, splitX, 2f, splitX, Height - 2f);
+                g.DrawLine(divPen, splitX, midY, Width - 2f, midY);
+            }
+
+            // Up & down chevrons
+            float cx = splitX + btnW / 2f;
+            float aw = 3.5f * DpiScale;
+            float ah = 2.2f * DpiScale;
+            DrawChevron(g, cx, midY / 2f + 0.5f, aw, ah, up: true, enabled: Enabled && _value < _max);
+            DrawChevron(g, cx, midY + (Height - midY) / 2f - 0.5f, aw, ah, up: false, enabled: Enabled && _value > _min);
+
+            // Outer border (accent blue when focused)
+            Color borderCol = _box.Focused ? Accent : (_hovered ? Color.FromArgb(116, 116, 126) : InputBorder);
+            using var borderPen = new Pen(borderCol, _box.Focused ? 1.4f : 1f);
+            g.DrawPath(borderPen, outerPath);
+        }
+
+        private static void DrawChevron(Graphics g, float cx, float cy, float aw, float ah, bool up, bool enabled)
+        {
+            using var pen = new Pen(enabled ? TextPrimary : TextDisabled, 1.4f)
+            {
+                StartCap = LineCap.Round,
+                EndCap = LineCap.Round,
+                LineJoin = LineJoin.Round
+            };
+            PointF[] pts = up
+                ? [new(cx - aw, cy + ah), new(cx, cy - ah), new(cx + aw, cy + ah)]
+                : [new(cx - aw, cy - ah), new(cx, cy + ah), new(cx + aw, cy - ah)];
+            g.DrawLines(pen, pts);
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) _repeatTimer.Dispose();
+            base.Dispose(disposing);
+        }
+    }
+
+    private sealed class RoundedCheckBox : CheckBox
+    {
+        private bool _hovered;
+
+        public RoundedCheckBox()
+        {
+            SetStyle(
+                ControlStyles.UserPaint |
+                ControlStyles.AllPaintingInWmPaint |
+                ControlStyles.OptimizedDoubleBuffer |
+                ControlStyles.ResizeRedraw,
+                true);
+            AutoSize = false;
+            Cursor = Cursors.Hand;
+            ForeColor = TextPrimary;
+            BackColor = CardBack;
+        }
+
+        private float DpiScale => DeviceDpi / 96f;
+
+        private void UpdateSize()
+        {
+            Size = GetPreferredSize(Size.Empty);
+        }
+
+        protected override void OnTextChanged(EventArgs e) { base.OnTextChanged(e); UpdateSize(); }
+        protected override void OnFontChanged(EventArgs e) { base.OnFontChanged(e); UpdateSize(); }
+        protected override void OnDpiChangedAfterParent(EventArgs e) { base.OnDpiChangedAfterParent(e); UpdateSize(); }
+        protected override void OnMouseEnter(EventArgs e) { _hovered = true; Invalidate(); base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e) { _hovered = false; Invalidate(); base.OnMouseLeave(e); }
+
+        public override Size GetPreferredSize(Size proposedSize)
+        {
+            float scale = DpiScale;
+            int box = (int)Math.Round(18f * scale);
+            int gap = (int)Math.Round(8f * scale);
+            var textSize = TextRenderer.MeasureText(Text, Font, Size.Empty, TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
+            int width = box + gap + textSize.Width + (int)Math.Round(6f * scale);
+            int height = Math.Max(box + (int)Math.Round(4f * scale), textSize.Height + (int)Math.Round(4f * scale));
+            return new Size(width, height);
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.Clear(Parent?.BackColor ?? CardBack);
+
+            float scale = DpiScale;
+            float box = 18f * scale;
+            float gap = 8f * scale;
+            float radius = 4f * scale;
+            float y = (Height - box) / 2f;
+            var boxRect = new RectangleF(1f, y, box, box);
+
+            using var path = RoundedRect(boxRect, radius);
+            if (Checked)
+            {
+                var fillCol = !Enabled
+                    ? Color.FromArgb(70, 120, 150)
+                    : (_hovered ? Color.FromArgb(115, 206, 252) : Accent);
+                using var fill = new SolidBrush(fillCol);
+                g.FillPath(fill, path);
+
+                using var checkPen = new Pen(Color.FromArgb(18, 22, 26), Math.Max(1.8f, 2f * scale))
+                {
+                    StartCap = LineCap.Round,
+                    EndCap = LineCap.Round,
+                    LineJoin = LineJoin.Round
+                };
+                PointF[] check =
+                [
+                    new(boxRect.Left + box * 0.23f, boxRect.Top + box * 0.52f),
+                    new(boxRect.Left + box * 0.43f, boxRect.Top + box * 0.72f),
+                    new(boxRect.Left + box * 0.78f, boxRect.Top + box * 0.30f)
+                ];
+                g.DrawLines(checkPen, check);
+            }
+            else
+            {
+                var fillCol = _hovered ? Color.FromArgb(62, 62, 68) : InputBack;
+                var borderCol = _hovered ? Color.FromArgb(128, 128, 138) : InputBorder;
+                using var fill = new SolidBrush(fillCol);
+                using var pen = new Pen(borderCol, 1.2f);
+                g.FillPath(fill, path);
+                g.DrawPath(pen, path);
+            }
+
+            int textX = (int)Math.Round(box + gap + 1f);
+            TextRenderer.DrawText(
+                g,
+                Text,
+                Font,
+                new Rectangle(textX, 0, Math.Max(0, Width - textX), Height),
+                Enabled ? ForeColor : TextDisabled,
+                TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
+        }
+    }
+
     private sealed class NavButton : Control
     {
         private bool _selected;
@@ -956,7 +1856,6 @@ public sealed class SettingsForm : Form
             Text = text;
             DoubleBuffered = true;
             Cursor = Cursors.Hand;
-            Font = new Font("Segoe UI", 9.5f);
             ForeColor = TextPrimary;
             BackColor = SidebarBack;
         }
@@ -978,22 +1877,28 @@ public sealed class SettingsForm : Form
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.Clear(SidebarBack);
 
+            float scale = DeviceDpi / 96f;
             if (_selected || _hovered)
             {
                 var bg = _selected ? Color.FromArgb(48, 48, 54) : Color.FromArgb(38, 38, 43);
-                using var path = RoundedRect(new RectangleF(0, 1, Width - 1, Height - 2), 6);
+                using var path = RoundedRect(new RectangleF(0, 1, Width - 1, Height - 2), 6f * scale);
                 using var brush = new SolidBrush(bg);
                 g.FillPath(brush, path);
             }
 
             if (_selected)
             {
-                using var pill = RoundedRect(new RectangleF(2, 9, 3.5f, Height - 18), 1.75f);
+                float pillW = 3.5f * scale;
+                float pillInset = 9f * scale;
+                using var pill = RoundedRect(
+                    new RectangleF(2f * scale, pillInset, pillW, Math.Max(6f, Height - pillInset * 2f)),
+                    pillW / 2f);
                 using var brush = new SolidBrush(Accent);
                 g.FillPath(brush, pill);
             }
 
-            TextRenderer.DrawText(g, Text, Font, new Rectangle(16, 0, Width - 20, Height),
+            int textX = (int)Math.Round(16f * scale);
+            TextRenderer.DrawText(g, Text, Font, new Rectangle(textX, 0, Math.Max(0, Width - textX - 4), Height),
                 _selected ? TextPrimary : Color.FromArgb(220, 220, 226),
                 TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis);
         }
@@ -1011,8 +1916,9 @@ public sealed class SettingsForm : Form
         {
             var g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
+            float scale = DeviceDpi / 96f;
             var rect = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
-            using var path = RoundedRect(rect, 8f);
+            using var path = RoundedRect(rect, 8f * scale);
             using var fill = new SolidBrush(CardBack);
             using var pen = new Pen(CardBorder, 1f);
             g.FillPath(fill, path);
@@ -1030,7 +1936,6 @@ public sealed class SettingsForm : Form
             FlatStyle = FlatStyle.Flat;
             FlatAppearance.BorderSize = 0;
             Cursor = Cursors.Hand;
-            Font = new Font("Segoe UI", 9f);
             ForeColor = TextPrimary;
             BackColor = CardBack;
         }
@@ -1044,12 +1949,13 @@ public sealed class SettingsForm : Form
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.Clear(Parent?.BackColor ?? CardBack);
 
+            float scale = DeviceDpi / 96f;
             var fillCol = !Enabled
                 ? Color.FromArgb(44, 44, 48)
                 : (_hovered ? Color.FromArgb(64, 64, 70) : InputBack);
             var borderCol = !Enabled ? Color.FromArgb(60, 60, 66) : InputBorder;
 
-            using var path = RoundedRect(new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f), 5f);
+            using var path = RoundedRect(new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f), 5f * scale);
             using var fill = new SolidBrush(fillCol);
             using var pen = new Pen(borderCol, 1f);
             g.FillPath(fill, path);
@@ -1131,8 +2037,10 @@ public sealed class SettingsForm : Form
     private sealed class ColorBarEditor : Control
     {
         private const int MaxStops = 8;
-        private const int PadX = 8;
-        private const int HandleW = 10;
+
+        private float DpiScale => DeviceDpi / 96f;
+        private int PadX => (int)Math.Round(8f * DpiScale);
+        private float HandleW => 10f * DpiScale;
 
         private readonly List<(double Pos, Color Col)> _stops =
         [
@@ -1193,7 +2101,15 @@ public sealed class SettingsForm : Form
             StopsChanged?.Invoke(this, EventArgs.Empty);
         }
 
-        private Rectangle BarRect => new(PadX, 7, Math.Max(10, Width - PadX * 2), Height - 14);
+        private Rectangle BarRect
+        {
+            get
+            {
+                int padX = PadX;
+                int padY = (int)Math.Round(7f * DpiScale);
+                return new Rectangle(padX, padY, Math.Max(10, Width - padX * 2), Math.Max(8, Height - padY * 2));
+            }
+        }
 
         private float PosToX(double pos) => BarRect.Left + (float)(Math.Clamp(pos, 0.0, 1.0) * BarRect.Width);
 
@@ -1202,7 +2118,7 @@ public sealed class SettingsForm : Form
         private int HitTestHandle(int x)
         {
             int best = -1;
-            float bestDist = HandleW + 4;
+            float bestDist = HandleW + 4f * DpiScale;
             for (int i = 0; i < _stops.Count; i++)
             {
                 float d = Math.Abs(x - PosToX(_stops[i].Pos));
@@ -1324,13 +2240,16 @@ public sealed class SettingsForm : Form
 
         private void DrawHandle(Graphics g, int idx, bool selected)
         {
+            float scale = DpiScale;
+            float hw = HandleW;
+            float insetY = 3f * scale;
             float cx = PosToX(_stops[idx].Pos);
-            var r = new RectangleF(cx - HandleW / 2f, 3f, HandleW, Height - 6f);
-            using var path = RoundedRect(r, 2f);
+            var r = new RectangleF(cx - hw / 2f, insetY, hw, Math.Max(8f, Height - insetY * 2f));
+            using var path = RoundedRect(r, 2f * scale);
             using var fill = new SolidBrush(_stops[idx].Col);
             g.FillPath(fill, path);
 
-            using var outer = new Pen(selected ? Accent : Color.FromArgb(225, 225, 232), selected ? 2f : 1.3f);
+            using var outer = new Pen(selected ? Accent : Color.FromArgb(225, 225, 232), (selected ? 2f : 1.3f) * scale);
             g.DrawPath(outer, path);
         }
     }
@@ -1365,7 +2284,14 @@ public sealed class SettingsForm : Form
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.Clear(CardBack);
 
-            float padL = 6f, padR = 8f, padT = 16f, padB = 20f;
+            float scale = DeviceDpi / 96f;
+            var labelSize = TextRenderer.MeasureText("0.0", Font, Size.Empty, TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
+            int labelH = Math.Max(14, labelSize.Height);
+
+            float padL = 6f * scale;
+            float padR = 8f * scale;
+            float padT = labelH + 2f * scale;
+            float padB = labelH + 6f * scale;
             var plot = new RectangleF(padL, padT, Width - padL - padR, Height - padT - padB);
             if (plot.Width <= 10 || plot.Height <= 10) return;
 
@@ -1384,7 +2310,7 @@ public sealed class SettingsForm : Form
                     weightSum += y;
                 }
                 float px = plot.Left + (float)(t / maxT * plot.Width);
-                float py = plot.Bottom - (float)(y * (plot.Height - 4));
+                float py = plot.Bottom - (float)(y * (plot.Height - 4f * scale));
                 pts[i] = new PointF(px, py);
             }
 
@@ -1412,34 +2338,36 @@ public sealed class SettingsForm : Form
 
             // Curve stroke: gray left of 0.2s, cyan right of 0.2s
             g.SetClip(new RectangleF(plot.Left - 1, plot.Top - 2, Math.Max(0, cutX - plot.Left + 1), plot.Height + 4));
-            using (var grayPen = new Pen(Color.FromArgb(150, 150, 160), 1.8f))
+            using (var grayPen = new Pen(Color.FromArgb(150, 150, 160), Math.Max(1.6f, 1.8f * scale)))
                 g.DrawLines(grayPen, pts);
 
             g.SetClip(new RectangleF(cutX, plot.Top - 2, Math.Max(0, plot.Right - cutX + 2), plot.Height + 4));
-            using (var cyanPen = new Pen(Accent, 2f))
+            using (var cyanPen = new Pen(Accent, Math.Max(1.8f, 2f * scale)))
                 g.DrawLines(cyanPen, pts);
             g.ResetClip();
 
             // Dashed vertical line at effective average
             float avgX = plot.Left + (float)(Math.Clamp(avg, 0, maxT) / maxT * plot.Width);
             using (var dash = new Pen(Color.FromArgb(180, 220, 225, 235), 1f) { DashStyle = DashStyle.Dash })
-                g.DrawLine(dash, avgX, plot.Top + 2, avgX, plot.Bottom);
+                g.DrawLine(dash, avgX, plot.Top + 2f * scale, avgX, plot.Bottom);
 
-            // Top-right average label
-            using var smallFont = new Font("Segoe UI", 8.5f);
-            TextRenderer.DrawText(g, $"avg {avg:0.00} s", smallFont,
-                new Rectangle(0, 0, Width - 4, 18), TextPrimary,
-                TextFormatFlags.Right | TextFormatFlags.Top);
+            // Top-right average label (sized dynamically from measured font height)
+            TextRenderer.DrawText(g, $"avg {avg:0.00} s", Font,
+                new Rectangle(0, 0, Width - (int)Math.Round(4f * scale), labelH + 2), TextPrimary,
+                TextFormatFlags.Right | TextFormatFlags.Top | TextFormatFlags.NoPadding);
 
             // Bottom axis labels: 0.0, mid, maxT
-            int axisY = (int)plot.Bottom + 3;
-            TextRenderer.DrawText(g, "0.0", smallFont, new Point((int)plot.Left - 2, axisY), TextMuted);
-            TextRenderer.DrawText(g, $"{maxT / 2.0:0.0}", smallFont,
-                new Rectangle((int)(plot.Left + plot.Width / 2f - 24), axisY, 48, 16), TextMuted,
-                TextFormatFlags.HorizontalCenter);
-            TextRenderer.DrawText(g, $"{maxT:0.0}", smallFont,
-                new Rectangle((int)plot.Right - 40, axisY, 42, 16), TextMuted,
-                TextFormatFlags.Right);
+            int axisY = (int)Math.Round(plot.Bottom + 3f * scale);
+            int tickW = (int)Math.Round(56f * scale);
+            TextRenderer.DrawText(g, "0.0", Font,
+                new Rectangle((int)plot.Left - 2, axisY, tickW, labelH + 2), TextMuted,
+                TextFormatFlags.Left | TextFormatFlags.NoPadding);
+            TextRenderer.DrawText(g, $"{maxT / 2.0:0.0}", Font,
+                new Rectangle((int)(plot.Left + plot.Width / 2f - tickW / 2f), axisY, tickW, labelH + 2), TextMuted,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.NoPadding);
+            TextRenderer.DrawText(g, $"{maxT:0.0}", Font,
+                new Rectangle((int)plot.Right - tickW + 2, axisY, tickW, labelH + 2), TextMuted,
+                TextFormatFlags.Right | TextFormatFlags.NoPadding);
         }
     }
 }

@@ -118,7 +118,7 @@
                 <Grid x:Name="MemoryView" RowDefinitions="*,*" VerticalAlignment="Stretch">
                     <Grid Grid.Row="0" ColumnSpacing="6">
                         <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="48"/>
+                            <ColumnDefinition Width="40"/>
                             <ColumnDefinition Width="*"/>
                             <ColumnDefinition x:Name="RamTextColumn" Width="75"/>
                         </Grid.ColumnDefinitions>
@@ -129,7 +129,7 @@
                     </Grid>
                     <Grid Grid.Row="1" ColumnSpacing="6">
                         <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="48"/>
+                            <ColumnDefinition Width="40"/>
                             <ColumnDefinition Width="*"/>
                             <ColumnDefinition x:Name="VramTextColumn" Width="75"/>
                         </Grid.ColumnDefinitions>
